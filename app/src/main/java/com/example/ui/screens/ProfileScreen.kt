@@ -1,0 +1,384 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.local.AppStrings
+import com.example.data.local.LocalAppPreferences
+import com.example.data.local.LocalizedStrings
+import com.example.data.model.CompetitionInfo
+import com.example.data.model.CreatorProfileDoc
+import com.example.data.model.OrganizationDoc
+import com.example.data.model.OrganizationInvitationDoc
+import com.example.data.model.TeamInfo
+import com.example.data.model.UserProfileDoc
+import com.example.ui.theme.SgAccentBlue
+import com.example.ui.theme.SgLiveRed
+import com.example.ui.theme.SgPrimaryBlue
+import com.example.ui.theme.SgSecondaryBlue
+import com.example.ui.theme.SgSuccessGreen
+import com.example.ui.theme.SgWarningYellow
+
+@Composable
+fun ProfileScreen(
+    strings: AppStrings,
+    isAuthenticated: Boolean,
+    userEmail: String?,
+    userDisplayName: String?,
+    userProfile: UserProfileDoc?,
+    localPrefs: LocalAppPreferences,
+    teams: List<TeamInfo>,
+    competitions: List<CompetitionInfo>,
+    myTournamentCount: Int,
+    publicTournamentCount: Int,
+    apiStatusText: String,
+    onSignInClick: () -> Unit,
+    onSignOutClick: () -> Unit,
+    onUpdateDisplayName: (String) -> Unit,
+    onSetLanguage: (String) -> Unit,
+    onSetDarkTheme: (Boolean) -> Unit,
+    onNotifyToggle: (String, Boolean) -> Unit,
+    onToggleFavoriteTeam: (String) -> Unit,
+    onToggleFavoriteLeague: (String) -> Unit,
+    onOpenAdminCenter: () -> Unit = {},
+    creatorProfile: CreatorProfileDoc? = null,
+    myOrganizations: List<OrganizationDoc> = emptyList(),
+    incomingInvitations: List<OrganizationInvitationDoc> = emptyList(),
+    onOpenBecomeCreator: () -> Unit = {},
+    onOpenCreatorDashboard: () -> Unit = {},
+    onRespondInvitation: (OrganizationInvitationDoc, Boolean) -> Unit = { _, _ -> }
+) {
+    var editingName by remember { mutableStateOf(false) }
+    var nameDraft by remember(userProfile?.displayName, userDisplayName) {
+        mutableStateOf(userProfile?.displayName?.ifBlank { userDisplayName ?: "" } ?: userDisplayName ?: "")
+    }
+
+    if (editingName) {
+        AlertDialog(
+            onDismissRequest = { editingName = false },
+            title = { Text("Edit Display Name") },
+            text = {
+                OutlinedTextField(value = nameDraft, onValueChange = { nameDraft = it }, label = { Text("Display Name") }, singleLine = true)
+            },
+            confirmButton = {
+                Button(onClick = { onUpdateDisplayName(nameDraft); editingName = false }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editingName = false }) { Text("Cancel") } }
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Account Hero Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, SgPrimaryBlue.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF0E1B30), Color(0xFF09254A))))
+                        .padding(16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(SgPrimaryBlue, SgAccentBlue))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (isAuthenticated) (userProfile?.displayName?.ifBlank { userDisplayName ?: "SG Manager" } ?: userDisplayName ?: "SG Manager") else "Guest",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (isAuthenticated) (userEmail ?: "Signed in with Google") else "Sign in to sync tournaments to Firestore",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SgSecondaryBlue
+                            )
+                        }
+                        if (isAuthenticated) {
+                            IconButton(onClick = { editingName = true }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit name", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            if (!isAuthenticated) {
+                Button(
+                    onClick = onSignInClick,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SgPrimaryBlue, contentColor = Color(0xFF001423)),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("profile_google_sign_in_button")
+                ) {
+                    Text(strings.signInWithGoogle, style = MaterialTheme.typography.titleSmall)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onSignOutClick,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, SgLiveRed.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SgLiveRed),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("profile_sign_out_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sign Out")
+                }
+            }
+        }
+
+        // Tournament Creator Account CTA
+        item {
+            val isCreator = creatorProfile != null || myOrganizations.isNotEmpty()
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, if (isCreator) SgSuccessGreen.copy(alpha = 0.55f) else SgPrimaryBlue.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF0A223E), Color(0xFF073A5C))))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        if (isCreator) "Creator Workspace Active" else "Organize Football Competitions",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White
+                    )
+                    Text(
+                        if (isCreator) "${myOrganizations.size} organization(s) connected. Manage tournaments, teams, squads, roles & analytics."
+                        else "Upgrade your existing account into a Tournament Creator to launch competitions and build your organization.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SgSecondaryBlue
+                    )
+                    Button(
+                        onClick = { if (isCreator) onOpenCreatorDashboard() else onOpenBecomeCreator() },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isCreator) SgSuccessGreen else SgPrimaryBlue,
+                            contentColor = Color(0xFF001423)
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("profile_creator_cta_button")
+                    ) {
+                        Text(if (isCreator) "OPEN CREATOR DASHBOARD" else "CREATE YOUR TOURNAMENT")
+                    }
+                }
+            }
+        }
+
+        // Incoming Organization Invitations
+        if (incomingInvitations.isNotEmpty()) {
+            item {
+                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, SgWarningYellow.copy(alpha = 0.6f)), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Pending Organization Invitations (${incomingInvitations.size})", style = MaterialTheme.typography.titleSmall, color = SgWarningYellow)
+                        incomingInvitations.forEach { inv ->
+                            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("${inv.organizationName} · Role: ${inv.role}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("Invited by ${inv.inviterName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { onRespondInvitation(inv, true) }, modifier = Modifier.weight(1f)) { Text("Accept") }
+                                        OutlinedButton(onClick = { onRespondInvitation(inv, false) }, modifier = Modifier.weight(1f)) { Text("Reject") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Language Picker (EN, ES, FR, AR RTL, PT)
+        item {
+            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Language, contentDescription = null, tint = SgPrimaryBlue, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Language (supports Arabic RTL)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(LocalizedStrings.all) { lang ->
+                            FilterChip(
+                                selected = localPrefs.languageCode == lang.code,
+                                onClick = { onSetLanguage(lang.code) },
+                                label = { Text(lang.label) },
+                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SgPrimaryBlue, selectedLabelColor = Color(0xFF001423)),
+                                modifier = Modifier.testTag("lang_chip_${lang.code}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Theme & Notification Settings
+        item {
+            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Appearance & Alerts", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
+                    ToggleSettingRow("Dark Mode (Official SG Theme)", localPrefs.darkTheme, onSetDarkTheme)
+                    ToggleSettingRow("Goal Alerts", localPrefs.notifyGoals) { onNotifyToggle("goals", it) }
+                    ToggleSettingRow("Kickoff Reminders", localPrefs.notifyKickoff) { onNotifyToggle("kickoff", it) }
+                    ToggleSettingRow("Red Card Alerts", localPrefs.notifyCards) { onNotifyToggle("cards", it) }
+                    ToggleSettingRow("Breaking News Alerts", localPrefs.notifyNews) { onNotifyToggle("news", it) }
+                }
+            }
+        }
+
+        // Favourite Teams & Leagues (only original cloud items)
+        if (teams.isNotEmpty() || competitions.isNotEmpty()) {
+            item {
+                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp)) {
+                        if (teams.isNotEmpty()) {
+                            Text("Favourite Teams", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
+                            Spacer(Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(teams.take(12)) { team ->
+                                    val fav = team.id in localPrefs.favoriteTeamIds
+                                    FilterChip(
+                                        selected = fav,
+                                        onClick = { onToggleFavoriteTeam(team.id) },
+                                        label = { Text(team.shortName) },
+                                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SgSuccessGreen, selectedLabelColor = Color(0xFF001423))
+                                    )
+                                }
+                            }
+                            if (competitions.isNotEmpty()) Spacer(Modifier.height(10.dp))
+                        }
+                        if (competitions.isNotEmpty()) {
+                            Text("Favourite Competitions", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
+                            Spacer(Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(competitions.take(12)) { comp ->
+                                    val fav = comp.id in localPrefs.favoriteLeagueIds
+                                    FilterChip(
+                                        selected = fav,
+                                        onClick = { onToggleFavoriteLeague(comp.id) },
+                                        label = { Text(comp.shortName) },
+                                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SgPrimaryBlue, selectedLabelColor = Color(0xFF001423))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Platform Summary & Football Data Adapter Status
+        item {
+            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = SgWarningYellow, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Platform Overview", style = MaterialTheme.typography.titleSmall, color = SgWarningYellow)
+                    }
+                    Text("My Cloud Tournaments: $myTournamentCount · Public Cups: $publicTournamentCount", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text("Saved Reminders: ${localPrefs.reminderMatchIds.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CloudOff, contentDescription = null, tint = SgSecondaryBlue, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Data Source: Original Cloud Data", style = MaterialTheme.typography.labelMedium, color = SgSecondaryBlue)
+                    }
+                    Text(apiStatusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = onOpenAdminCenter,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SgPrimaryBlue, contentColor = Color(0xFF001423)),
+                        modifier = Modifier.fillMaxWidth().testTag("open_super_admin_button")
+                    ) {
+                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open Super Admin (/admin)")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleSettingRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}

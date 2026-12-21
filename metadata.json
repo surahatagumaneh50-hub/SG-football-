@@ -1,0 +1,6 @@
+{
+  "name": "SG Football",
+  "description": "Complete football platform with live scores, match centers, standings, tournament creation and management, news, media, and Live TV.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1074 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Primary platform owner email bootstrapped securely via verified Firebase Auth token
+    function isPlatformOwnerEmail() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             'email' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'surahatagumaneh50@gmail.com';
+    }
+
+    function hasActiveAdminProfile() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    function isPlatformSuperAdmin() {
+      return isPlatformOwnerEmail() || (
+        hasActiveAdminProfile() &&
+        get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.role == 'SUPER_ADMIN'
+      );
+    }
+
+    function isAdmin() {
+      return isPlatformOwnerEmail() ||
+             hasActiveAdminProfile() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isOptInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptNumber(data, key, minVal, maxVal) {
+      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptStringList(data, key, maxSize) {
+      return !(key in data) || (data[key] is list && data[key].size() <= maxSize && (data[key].size() == 0 || data[key][0] is string));
+    }
+
+    function isMemberList(listVal) {
+      return listVal is list && listVal.size() >= 1 && listVal.size() <= 20 && listVal[0] is string;
+    }
+
+    function canReadSharedDoc(data) {
+      return data.visibility == 'PUBLIC' || data.ownerId == request.auth.uid || (request.auth.uid in data.memberUids);
+    }
+
+    function canManageSharedDoc(data) {
+      return data.ownerId == request.auth.uid || (request.auth.uid in data.memberUids) || isAdmin();
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isOptString(data, 'email', 160) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isOptString(data, 'photoUrl', 500) &&
+             (!('status' in data) || data.status in ['ACTIVE', 'SUSPENDED']) &&
+             data.language in ['en', 'es', 'fr', 'ar', 'pt'] &&
+             data.themeMode in ['DARK', 'LIGHT'] &&
+             isOptStringList(data, 'favoriteTeams', 30) &&
+             isOptStringList(data, 'favoriteLeagues', 20) &&
+             isOptStringList(data, 'favoritePlayers', 30) &&
+             isOptStringList(data, 'reminderMatchIds', 50) &&
+             isOptBool(data, 'notifyGoals') &&
+             isOptBool(data, 'notifyKickoff') &&
+             isOptBool(data, 'notifyCards') &&
+             isOptBool(data, 'notifyNews') &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.role in ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'TOURNAMENT_OWNER', 'TOURNAMENT_ADMIN', 'COMPETITION_MANAGER', 'MATCH_OPERATOR', 'REFEREE', 'STATISTICIAN', 'TEAM_MANAGER', 'MEDIA_MANAGER'] &&
+             data.status in ['ACTIVE', 'SUSPENDED', 'INVITED'] &&
+             isOptStringList(data, 'assignedTournamentIds', 50) &&
+             isOptStringList(data, 'permissions', 40) &&
+             isOptString(data, 'notes', 500) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserNotification(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
+             data.category in ['GOAL', 'KICKOFF', 'CARD', 'TOURNAMENT', 'NEWS', 'MEDIA', 'PENALTY', 'SYSTEM'] &&
+             data.readFlag is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidTournament(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isMemberList(data.memberUids) &&
+             data.ownerId in data.memberUids &&
+             (!('adminRoles' in data) || (data.adminRoles is map && data.adminRoles.size() <= 20)) &&
+             (!('adminPermissions' in data) || (data.adminPermissions is map && data.adminPermissions.size() <= 20)) &&
+             isOptBool(data, 'requirePlayerApproval') &&
+             isOptString(data, 'organizationId', 128) &&
+             isOptString(data, 'createdBy', 128) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             isOptString(data, 'shortCode', 16) &&
+             isOptString(data, 'description', 1000) &&
+             isOptString(data, 'country', 60) &&
+             isOptString(data, 'location', 100) &&
+             isOptString(data, 'season', 24) &&
+             isOptString(data, 'startDate', 32) &&
+             isOptString(data, 'endDate', 32) &&
+             isOptString(data, 'registrationDeadline', 32) &&
+             data.format in ['LEAGUE', 'CHAMPIONS_LEAGUE', 'WORLD_CUP', 'KNOCKOUT', 'DOUBLE_ELIMINATION', 'SWISS', 'CUSTOM'] &&
+             data.status in ['DRAFT', 'PUBLISHED', 'ACTIVE', 'SUSPENDED', 'ARCHIVED', 'COMPLETED'] &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             data.registrationMode in ['AUTOMATIC', 'MANUAL'] &&
+             data.maxTeams is int && data.maxTeams >= 2 && data.maxTeams <= 64 &&
+             data.groupCount is int && data.groupCount >= 1 && data.groupCount <= 16 &&
+             data.winPoints is int && data.winPoints >= 1 && data.winPoints <= 5 &&
+             data.drawPoints is int && data.drawPoints >= 0 && data.drawPoints <= 3 &&
+             data.lossPoints is int && data.lossPoints >= 0 && data.lossPoints <= 2 &&
+             data.matchDurationMinutes is int && data.matchDurationMinutes >= 20 && data.matchDurationMinutes <= 120 &&
+             isOptBool(data, 'doubleRoundRobin') &&
+             isOptString(data, 'rulesText', 2000) &&
+             isOptString(data, 'sponsorName', 100) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTeam(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isMemberList(data.memberUids) &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.shortName is string && data.shortName.size() >= 2 && data.shortName.size() <= 8 &&
+             isOptString(data, 'country', 60) &&
+             isOptString(data, 'groupName', 16) &&
+             isOptString(data, 'coachName', 80) &&
+             isOptString(data, 'stadium', 100) &&
+             isOptString(data, 'primaryColorHex', 12) &&
+             isOptString(data, 'secondaryColorHex', 12) &&
+             isOptInt(data, 'seed', 0, 128) &&
+             isOptBool(data, 'verified') &&
+             isOptString(data, 'tournamentId', 128) &&
+             isOptString(data, 'globalTeamId', 128) &&
+             isOptString(data, 'logoUrl', 500) &&
+             isOptString(data, 'city', 80) &&
+             isOptString(data, 'description', 600) &&
+             isOptString(data, 'email', 160) &&
+             isOptString(data, 'contact', 80) &&
+             (!('registrationStatus' in data) || data.registrationStatus in ['APPROVED', 'PENDING', 'REJECTED', 'REMOVED']) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPlayer(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isMemberList(data.memberUids) &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             data.teamId is string && data.teamId.size() >= 1 && data.teamId.size() <= 128 &&
+             data.teamName is string && data.teamName.size() >= 1 && data.teamName.size() <= 80 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             isOptString(data, 'nationality', 60) &&
+             data.position in ['GK', 'DEF', 'MID', 'FWD'] &&
+             data.shirtNumber is int && data.shirtNumber >= 1 && data.shirtNumber <= 99 &&
+             isOptInt(data, 'age', 10, 65) &&
+             isOptString(data, 'bio', 600) &&
+             isOptInt(data, 'appearances', 0, 1000) &&
+             isOptInt(data, 'goals', 0, 1000) &&
+             isOptInt(data, 'assists', 0, 1000) &&
+             isOptInt(data, 'penalties', 0, 500) &&
+             isOptInt(data, 'yellowCards', 0, 200) &&
+             isOptInt(data, 'redCards', 0, 100) &&
+             isOptInt(data, 'cleanSheets', 0, 500) &&
+             isOptInt(data, 'saves', 0, 5000) &&
+             isOptInt(data, 'minutesPlayed', 0, 100000) &&
+             isOptNumber(data, 'rating', 0, 10) &&
+             isOptBool(data, 'verified') &&
+             isOptString(data, 'tournamentId', 128) &&
+             isOptString(data, 'globalPlayerId', 128) &&
+             isOptString(data, 'globalTeamId', 128) &&
+             isOptString(data, 'photoUrl', 500) &&
+             isOptString(data, 'dateOfBirth', 24) &&
+             (!('squadRole' in data) || data.squadRole in ['STARTING_XI', 'SUBSTITUTE', 'RESERVE']) &&
+             (!('eligibilityStatus' in data) || data.eligibilityStatus in ['ELIGIBLE', 'PENDING', 'SUSPENDED', 'INJURED']) &&
+             (!('registrationStatus' in data) || data.registrationStatus in ['APPROVED', 'PENDING', 'REJECTED']) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMatch(data) {
+      return data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
+             isMemberList(data.memberUids) &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             data.homeTeamId is string && data.homeTeamId.size() > 0 && data.homeTeamId.size() <= 128 &&
+             data.homeTeamName is string && data.homeTeamName.size() > 0 && data.homeTeamName.size() <= 80 &&
+             (!('homeShort' in data) || (data.homeShort is string && data.homeShort.size() <= 8)) &&
+             (!('homeColorHex' in data) || (data.homeColorHex is string && data.homeColorHex.size() <= 12)) &&
+             data.awayTeamId is string && data.awayTeamId.size() > 0 && data.awayTeamId.size() <= 128 &&
+             data.awayTeamName is string && data.awayTeamName.size() > 0 && data.awayTeamName.size() <= 80 &&
+             (!('awayShort' in data) || (data.awayShort is string && data.awayShort.size() <= 8)) &&
+             (!('awayColorHex' in data) || (data.awayColorHex is string && data.awayColorHex.size() <= 12)) &&
+             (!('homeScore' in data) || (data.homeScore is int && data.homeScore >= 0 && data.homeScore <= 50)) &&
+             (!('awayScore' in data) || (data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 50)) &&
+             (!('halfTimeScore' in data) || (data.halfTimeScore is string && data.halfTimeScore.size() <= 16)) &&
+             data.roundName is string && data.roundName.size() > 0 && data.roundName.size() <= 60 &&
+             data.roundOrder is int && data.roundOrder >= 0 && data.roundOrder <= 100 &&
+             data.matchday is int && data.matchday >= 0 && data.matchday <= 100 &&
+             (!('groupName' in data) || (data.groupName is string && data.groupName.size() <= 16)) &&
+             (!('bracketSlot' in data) || (data.bracketSlot is int && data.bracketSlot >= 0 && data.bracketSlot <= 200)) &&
+             (!('nextMatchId' in data) || (data.nextMatchId is string && data.nextMatchId.size() <= 128)) &&
+             (!('kickoffDate' in data) || (data.kickoffDate is string && data.kickoffDate.size() <= 32)) &&
+             (!('kickoffTime' in data) || (data.kickoffTime is string && data.kickoffTime.size() <= 16)) &&
+             (!('venue' in data) || (data.venue is string && data.venue.size() <= 100)) &&
+             (!('referee' in data) || (data.referee is string && data.referee.size() <= 80)) &&
+             data.status in ['SCHEDULED', 'LIVE', 'FINISHED', 'POSTPONED', 'CANCELLED', 'ABANDONED'] &&
+             (!('matchPhase' in data) || data.matchPhase in ['NOT_STARTED', 'FIRST_HALF', 'HALF_TIME', 'SECOND_HALF', 'EXTRA_TIME_1', 'EXTRA_TIME_HT', 'EXTRA_TIME_2', 'PENALTY_SHOOTOUT', 'FULL_TIME', 'POSTPONED', 'ABANDONED', 'CANCELLED']) &&
+             (!('minute' in data) || (data.minute is int && data.minute >= 0 && data.minute <= 150)) &&
+             (!('stoppageTime' in data) || (data.stoppageTime is int && data.stoppageTime >= 0 && data.stoppageTime <= 30)) &&
+             (!('pausedFlag' in data) || data.pausedFlag is bool) &&
+             (!('officialConfirmed' in data) || data.officialConfirmed is bool) &&
+             (!('shootoutHomeScore' in data) || (data.shootoutHomeScore is int && data.shootoutHomeScore >= 0 && data.shootoutHomeScore <= 50)) &&
+             (!('shootoutAwayScore' in data) || (data.shootoutAwayScore is int && data.shootoutAwayScore >= 0 && data.shootoutAwayScore <= 50)) &&
+             (!('shootoutStatus' in data) || (data.shootoutStatus is string && data.shootoutStatus.size() <= 40)) &&
+             (!('shootoutWinner' in data) || (data.shootoutWinner is string && data.shootoutWinner.size() <= 80)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('tournamentId' in data) || (data.tournamentId is string && data.tournamentId.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMatchUpdate(data, old) {
+      return data.ownerId == old.ownerId &&
+             data.createdAt == old.createdAt &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             data.status in ['SCHEDULED', 'LIVE', 'FINISHED', 'POSTPONED', 'CANCELLED', 'ABANDONED'] &&
+             (!('matchPhase' in data) || data.matchPhase in ['NOT_STARTED', 'FIRST_HALF', 'HALF_TIME', 'SECOND_HALF', 'EXTRA_TIME_1', 'EXTRA_TIME_HT', 'EXTRA_TIME_2', 'PENALTY_SHOOTOUT', 'FULL_TIME', 'POSTPONED', 'ABANDONED', 'CANCELLED']) &&
+             (!('homeScore' in data) || (data.homeScore is int && data.homeScore >= 0 && data.homeScore <= 50)) &&
+             (!('awayScore' in data) || (data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 50)) &&
+             (!('minute' in data) || (data.minute is int && data.minute >= 0 && data.minute <= 150)) &&
+             (!('stoppageTime' in data) || (data.stoppageTime is int && data.stoppageTime >= 0 && data.stoppageTime <= 30)) &&
+             (!('shootoutHomeScore' in data) || (data.shootoutHomeScore is int && data.shootoutHomeScore >= 0 && data.shootoutHomeScore <= 50)) &&
+             (!('shootoutAwayScore' in data) || (data.shootoutAwayScore is int && data.shootoutAwayScore >= 0 && data.shootoutAwayScore <= 50)) &&
+             (!('pausedFlag' in data) || data.pausedFlag is bool) &&
+             (!('officialConfirmed' in data) || data.officialConfirmed is bool) &&
+             (!('visibility' in data) || data.visibility in ['PUBLIC', 'PRIVATE']) &&
+             (!('memberUids' in data) || isMemberList(data.memberUids)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('venue' in data) || (data.venue is string && data.venue.size() <= 100)) &&
+             (!('referee' in data) || (data.referee is string && data.referee.size() <= 80)) &&
+             data.diff(old).affectedKeys().hasOnly([
+               'homeTeamId', 'homeTeamName', 'homeShort', 'homeColorHex',
+               'awayTeamId', 'awayTeamName', 'awayShort', 'awayColorHex',
+               'homeScore', 'awayScore', 'halfTimeScore', 'roundName', 'roundOrder', 'matchday',
+               'groupName', 'bracketSlot', 'nextMatchId', 'kickoffDate', 'kickoffTime',
+               'venue', 'referee', 'assistantReferee1', 'assistantReferee2', 'fourthOfficial',
+               'matchCommissioner', 'matchOperatorId', 'status', 'matchPhase', 'minute',
+               'stoppageTime', 'pausedFlag', 'officialConfirmed', 'shootoutHomeScore',
+               'shootoutAwayScore', 'shootoutStatus', 'shootoutWinner',
+               'tournamentId', 'homeGlobalTeamId', 'awayGlobalTeamId',
+               'notes', 'visibility', 'memberUids', 'updatedAt'
+             ]);
+    }
+
+    function isValidMatchEvent(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isMemberList(data.memberUids) &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             data.matchId is string && data.matchId.size() >= 1 && data.matchId.size() <= 128 &&
+             isOptString(data, 'teamId', 128) &&
+             isOptString(data, 'teamName', 80) &&
+             data.teamSide in ['HOME', 'AWAY', 'OFFICIAL'] &&
+             isOptString(data, 'playerId', 128) &&
+             isOptString(data, 'playerName', 80) &&
+             isOptString(data, 'assistPlayerId', 128) &&
+             isOptString(data, 'assistPlayerName', 80) &&
+             data.eventType in [
+               'GOAL', 'PENALTY_GOAL', 'OWN_GOAL', 'FREE_KICK_GOAL', 'HEADER_GOAL', 'EXTRA_TIME_GOAL', 'SHOOTOUT_GOAL',
+               'PENALTY_AWARDED', 'PENALTY_MISSED', 'PENALTY_SAVED', 'PENALTY_RETAKEN', 'PENALTY_CANCELLED',
+               'YELLOW_CARD', 'SECOND_YELLOW', 'RED_CARD', 'SUBSTITUTION', 'INJURY', 'VAR_DECISION',
+               'OFFSIDE', 'CORNER', 'FREE_KICK', 'KICKOFF', 'HALF_TIME', 'FULL_TIME'
+             ] &&
+             data.minute is int && data.minute >= 0 && data.minute <= 150 &&
+             isOptInt(data, 'extraMinute', 0, 30) &&
+             isOptString(data, 'description', 400) &&
+             data.verificationStatus in ['CONFIRMED', 'PENDING', 'REVERSED', 'CANCELLED'] &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPenaltyAttempt(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isMemberList(data.memberUids) &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             data.matchId is string && data.matchId.size() >= 1 && data.matchId.size() <= 128 &&
+             data.mode in ['REGULAR', 'SHOOTOUT'] &&
+             data.teamSide in ['HOME', 'AWAY'] &&
+             isOptString(data, 'teamId', 128) &&
+             isOptString(data, 'teamName', 80) &&
+             isOptString(data, 'shooterId', 128) &&
+             data.shooterName is string && data.shooterName.size() >= 1 && data.shooterName.size() <= 80 &&
+             isOptString(data, 'goalkeeperName', 80) &&
+             data.attemptNumber is int && data.attemptNumber >= 1 && data.attemptNumber <= 50 &&
+             isOptInt(data, 'minute', 0, 150) &&
+             data.outcome in ['AWARDED', 'SCORED', 'MISSED', 'SAVED', 'RETAKEN', 'CANCELLED'] &&
+             isOptString(data, 'notes', 300) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidTournamentNews(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isMemberList(data.memberUids) &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+             isOptString(data, 'summary', 300) &&
+             data.content is string && data.content.size() >= 2 && data.content.size() <= 4000 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTournamentMedia(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isMemberList(data.memberUids) &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             isOptString(data, 'description', 500) &&
+             data.mediaType in ['PHOTO', 'VIDEO'] &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
+             data.mediaUrl is string && data.mediaUrl.size() >= 8 && data.mediaUrl.size() <= 600 &&
+             data.mediaUrl.matches('^https://.*') &&
+             isOptString(data, 'albumName', 60) &&
+             isOptString(data, 'uploaderName', 80) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isMemberList(data.memberUids) &&
+             data.actorUid is string && data.actorUid == request.auth.uid &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPlatformAuditLog(data) {
+      return data.actorUid is string && data.actorUid == request.auth.uid &&
+             isOptString(data, 'actorEmail', 160) &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 40 &&
+             data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+             isOptString(data, 'previousValue', 500) &&
+             isOptString(data, 'newValue', 500) &&
+             isOptString(data, 'reason', 500) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- Platform Admins (Legacy read-only lookup) ---
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && (request.auth.uid == adminId || isPlatformSuperAdmin());
+      allow list: if isPlatformSuperAdmin();
+      allow write: if false;
+    }
+
+    // --- Global Teams Registry (Reusable across tournaments; owner/admin protected) ---
+    match /teams/{teamId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(teamId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 80 &&
+                       incoming().shortName is string && incoming().shortName.size() >= 2 && incoming().shortName.size() <= 8 &&
+                       isOptString(incoming(), 'managerUid', 128) &&
+                       isOptString(incoming(), 'managerName', 80) &&
+                       isOptString(incoming(), 'logoUrl', 500) &&
+                       isOptString(incoming(), 'country', 60) &&
+                       isOptString(incoming(), 'city', 80) &&
+                       isOptString(incoming(), 'description', 600) &&
+                       isOptString(incoming(), 'email', 160) &&
+                       isOptString(incoming(), 'contact', 80) &&
+                       isOptString(incoming(), 'stadium', 100) &&
+                       isOptString(incoming(), 'primaryColorHex', 12) &&
+                       isOptString(incoming(), 'secondaryColorHex', 12) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() && isValidId(teamId) &&
+                       (existing().ownerId == request.auth.uid || ('managerUid' in existing() && existing().managerUid == request.auth.uid) || isAdmin()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(teamId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Global Players Registry (Reusable across tournaments; independent of tournament squads) ---
+    match /players/{playerId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(playerId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 80 &&
+                       incoming().position in ['GK', 'DEF', 'MID', 'FWD'] &&
+                       incoming().shirtNumber is int && incoming().shirtNumber >= 1 && incoming().shirtNumber <= 99 &&
+                       isOptString(incoming(), 'teamId', 128) &&
+                       isOptString(incoming(), 'teamName', 80) &&
+                       isOptString(incoming(), 'photoUrl', 500) &&
+                       isOptString(incoming(), 'nationality', 60) &&
+                       isOptString(incoming(), 'dateOfBirth', 24) &&
+                       isOptInt(incoming(), 'age', 10, 65) &&
+                       isOptString(incoming(), 'bio', 600) &&
+                       isOptInt(incoming(), 'careerAppearances', 0, 5000) &&
+                       isOptInt(incoming(), 'careerGoals', 0, 5000) &&
+                       isOptInt(incoming(), 'careerAssists', 0, 5000) &&
+                       isOptInt(incoming(), 'careerYellowCards', 0, 1000) &&
+                       isOptInt(incoming(), 'careerRedCards', 0, 500) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() && isValidId(playerId) &&
+                       (existing().ownerId == request.auth.uid || isAdmin()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(playerId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Creator Profiles (One per authenticated user; upgrades existing account) ---
+    match /creatorProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 80 &&
+                       incoming().username is string && incoming().username.size() >= 2 && incoming().username.size() <= 40 &&
+                       isOptString(incoming(), 'email', 160) &&
+                       isOptString(incoming(), 'photoUrl', 500) &&
+                       isOptString(incoming(), 'phone', 40) &&
+                       isOptString(incoming(), 'country', 60) &&
+                       isOptString(incoming(), 'city', 80) &&
+                       isOptString(incoming(), 'defaultOrganizationId', 128) &&
+                       isOptString(incoming(), 'defaultLanguage', 10) &&
+                       (!('defaultVisibility' in incoming()) || incoming().defaultVisibility in ['PUBLIC', 'PRIVATE']) &&
+                       incoming().acceptedTerms == true &&
+                       (!('status' in incoming()) || incoming().status == 'ACTIVE') &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'fullName', 'username', 'email', 'photoUrl', 'phone', 'country', 'city',
+                           'defaultOrganizationId', 'defaultLanguage', 'defaultVisibility',
+                           'notifyGoals', 'notifyMatches', 'notifyInvites', 'updatedAt'
+                         ])) ||
+                         (isPlatformSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                       );
+      allow delete: if isPlatformSuperAdmin() && isValidId(userId);
+    }
+
+    // --- Organizations (Public when publicProfileEnabled & ACTIVE; owner/member/admin isolated) ---
+    match /organizations/{orgId} {
+      allow get: if isSignedIn() && isValidId(orgId) && (
+        (existing().publicProfileEnabled == true && existing().status == 'ACTIVE') ||
+        existing().ownerId == request.auth.uid ||
+        (request.auth.uid in existing().memberUids) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        (resource.data.publicProfileEnabled == true && resource.data.status == 'ACTIVE') ||
+        resource.data.ownerId == request.auth.uid ||
+        (request.auth.uid in resource.data.memberUids) ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(orgId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       isMemberList(incoming().memberUids) &&
+                       (request.auth.uid in incoming().memberUids) &&
+                       incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                       incoming().username is string && incoming().username.size() >= 2 && incoming().username.size() <= 50 &&
+                       incoming().orgType is string && incoming().orgType.size() >= 2 && incoming().orgType.size() <= 60 &&
+                       isOptString(incoming(), 'logoUrl', 500) &&
+                       isOptString(incoming(), 'coverImageUrl', 500) &&
+                       isOptString(incoming(), 'country', 60) &&
+                       isOptString(incoming(), 'city', 80) &&
+                       isOptString(incoming(), 'orgEmail', 160) &&
+                       isOptString(incoming(), 'contactPhone', 40) &&
+                       isOptString(incoming(), 'website', 240) &&
+                       isOptString(incoming(), 'description', 1000) &&
+                       isOptString(incoming(), 'federation', 120) &&
+                       isOptString(incoming(), 'socialLinks', 400) &&
+                       isOptBool(incoming(), 'publicProfileEnabled') &&
+                       isOptBool(incoming(), 'showContactPublicly') &&
+                       (!('defaultVisibility' in incoming()) || incoming().defaultVisibility in ['PUBLIC', 'PRIVATE']) &&
+                       isOptString(incoming(), 'defaultLanguage', 10) &&
+                       (!('verificationStatus' in incoming()) || incoming().verificationStatus == 'UNVERIFIED') &&
+                       (!('status' in incoming()) || incoming().status == 'ACTIVE') &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() && isValidId(orgId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         // Owner manages org details, verification requests (never self-approving VERIFIED), or transfers ownership to an existing member
+                         (existing().ownerId == request.auth.uid &&
+                          (incoming().ownerId == existing().ownerId || (incoming().ownerId in existing().memberUids)) &&
+                          (!('verificationStatus' in incoming()) || incoming().verificationStatus == existing().verificationStatus || incoming().verificationStatus in ['UNVERIFIED', 'PENDING']) &&
+                          (!('status' in incoming()) || incoming().status == existing().status || incoming().status in ['ACTIVE', 'ARCHIVED'])) ||
+                         // Existing organization member can accept updates to limited non-ownership fields
+                         ((request.auth.uid in existing().memberUids) &&
+                          incoming().ownerId == existing().ownerId &&
+                          incoming().verificationStatus == existing().verificationStatus &&
+                          incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'description', 'logoUrl', 'coverImageUrl', 'website', 'socialLinks',
+                            'contactPhone', 'orgEmail', 'pageVisits', 'updatedAt'
+                          ])) ||
+                         // Invited user accepting a valid pending invitation atomically adds only themselves
+                         (incoming().ownerId == existing().ownerId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'lastAcceptedInviteId', 'updatedAt']) &&
+                          incoming().lastAcceptedInviteId is string && isValidId(incoming().lastAcceptedInviteId) &&
+                          get(/databases/$(database)/documents/organizationInvitations/$(incoming().lastAcceptedInviteId)).data.organizationId == orgId &&
+                          get(/databases/$(database)/documents/organizationInvitations/$(incoming().lastAcceptedInviteId)).data.status == 'PENDING' &&
+                          get(/databases/$(database)/documents/organizationInvitations/$(incoming().lastAcceptedInviteId)).data.expiresAt > request.time &&
+                          getAfter(/databases/$(database)/documents/organizationInvitations/$(incoming().lastAcceptedInviteId)).data.status == 'ACCEPTED' &&
+                          (get(/databases/$(database)/documents/organizationInvitations/$(incoming().lastAcceptedInviteId)).data.inviteeUid == request.auth.uid ||
+                           ('email' in request.auth.token && get(/databases/$(database)/documents/organizationInvitations/$(incoming().lastAcceptedInviteId)).data.inviteeEmail == request.auth.token.email)) &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          (request.auth.uid in incoming().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1) ||
+                         // Any signed-in user may follow/unfollow an active public organization (only follower fields)
+                         (existing().publicProfileEnabled == true && existing().status == 'ACTIVE' &&
+                          incoming().ownerId == existing().ownerId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['followerUids', 'followerCount', 'updatedAt'])) ||
+                         // Super Admin retains platform-wide governance (verify, reject, suspend, reactivate)
+                         isAdmin()
+                       );
+      allow delete: if isSignedIn() && isValidId(orgId) && (existing().ownerId == request.auth.uid || isPlatformSuperAdmin());
+    }
+
+    // --- Organization Memberships ---
+    match /organizationMembers/{memberId} {
+      allow get: if isSignedIn() && isValidId(memberId) && (
+        existing().userId == request.auth.uid ||
+        existing().organizationId is string && (
+          get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.ownerId == request.auth.uid ||
+          request.auth.uid in get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.memberUids
+        ) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin() ||
+        (resource.data.organizationId is string &&
+          (get(/databases/$(database)/documents/organizations/$(resource.data.organizationId)).data.ownerId == request.auth.uid ||
+           request.auth.uid in get(/databases/$(database)/documents/organizations/$(resource.data.organizationId)).data.memberUids))
+      );
+      allow create: if isSignedIn() && isValidId(memberId) &&
+                       incoming().organizationId is string && incoming().userId is string &&
+                       incoming().role is string && incoming().role.size() >= 2 && incoming().role.size() <= 40 &&
+                       incoming().invitationStatus in ['ACCEPTED', 'PENDING', 'REVOKED'] &&
+                       incoming().joinedAt is timestamp && incoming().joinedAt <= request.time &&
+                       (
+                         getAfter(/databases/$(database)/documents/organizations/$(incoming().organizationId)).data.ownerId == request.auth.uid ||
+                         (incoming().userId == request.auth.uid &&
+                          incoming().role != 'ORG_OWNER' &&
+                          ('inviteId' in incoming()) && incoming().inviteId is string && isValidId(incoming().inviteId) &&
+                          get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.organizationId == incoming().organizationId &&
+                          get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.status == 'PENDING' &&
+                          get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.expiresAt > request.time &&
+                          get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.role == incoming().role &&
+                          (get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.inviteeUid == request.auth.uid ||
+                           ('email' in request.auth.token && get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.inviteeEmail == request.auth.token.email))) ||
+                         isAdmin()
+                       );
+      allow update: if isSignedIn() && isValidId(memberId) &&
+                       incoming().organizationId == existing().organizationId &&
+                       incoming().userId == existing().userId && (
+                         get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.ownerId == request.auth.uid ||
+                         isAdmin()
+                       );
+      allow delete: if isSignedIn() && isValidId(memberId) && (
+        get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.ownerId == request.auth.uid ||
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // --- Organization Invitations (With expiration & protected acceptance) ---
+    match /organizationInvitations/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        existing().inviterUid == request.auth.uid ||
+        existing().inviteeUid == request.auth.uid ||
+        ('email' in request.auth.token && existing().inviteeEmail == request.auth.token.email) ||
+        get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.ownerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.inviterUid == request.auth.uid ||
+        resource.data.inviteeUid == request.auth.uid ||
+        ('email' in request.auth.token && resource.data.inviteeEmail == request.auth.token.email) ||
+        isAdmin() ||
+        get(/databases/$(database)/documents/organizations/$(resource.data.organizationId)).data.ownerId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(inviteId) &&
+                       incoming().inviterUid == request.auth.uid &&
+                       incoming().organizationId is string &&
+                       incoming().role is string && incoming().role != 'ORG_OWNER' &&
+                       incoming().status == 'PENDING' &&
+                       incoming().expiresAt is timestamp && incoming().expiresAt > request.time &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time && (
+                         get(/databases/$(database)/documents/organizations/$(incoming().organizationId)).data.ownerId == request.auth.uid ||
+                         request.auth.uid in get(/databases/$(database)/documents/organizations/$(incoming().organizationId)).data.memberUids ||
+                         isAdmin()
+                       );
+      allow update: if isSignedIn() && isValidId(inviteId) &&
+                       incoming().organizationId == existing().organizationId &&
+                       incoming().role == existing().role && (
+                         ((existing().inviteeUid == request.auth.uid || ('email' in request.auth.token && existing().inviteeEmail == request.auth.token.email)) &&
+                          existing().status == 'PENDING' &&
+                          existing().expiresAt > request.time &&
+                          incoming().status in ['ACCEPTED', 'REJECTED']) ||
+                         (get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.ownerId == request.auth.uid &&
+                          incoming().status in ['CANCELLED', 'EXPIRED']) ||
+                         isAdmin()
+                       );
+      allow delete: if isSignedIn() && isValidId(inviteId) && (
+        get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.ownerId == request.auth.uid ||
+        isPlatformSuperAdmin()
+      );
+    }
+
+    // --- Organization Custom Roles ---
+    match /organizationRoles/{roleId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        request.auth.uid in get(/databases/$(database)/documents/organizations/$(resource.data.organizationId)).data.memberUids ||
+        isAdmin()
+      );
+      allow create, update: if isSignedIn() && isValidId(roleId) &&
+                               incoming().organizationId is string &&
+                               incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 40 &&
+                               (get(/databases/$(database)/documents/organizations/$(incoming().organizationId)).data.ownerId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(roleId) && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // --- Admin Profiles & Role Matrix (Only Platform Super Admin can assign/modify) ---
+    match /adminProfiles/{adminUid} {
+      allow get: if isSignedIn() && (request.auth.uid == adminUid || isPlatformSuperAdmin());
+      allow list: if isPlatformSuperAdmin();
+      allow create: if isPlatformSuperAdmin() && isValidId(adminUid) &&
+                       isValidAdminProfile(incoming()) &&
+                       incoming().uid == adminUid &&
+                       (incoming().role != 'SUPER_ADMIN' || isPlatformOwnerEmail());
+      allow update: if isPlatformSuperAdmin() && isValidId(adminUid) &&
+                       isValidAdminProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (incoming().role != 'SUPER_ADMIN' || existing().role == 'SUPER_ADMIN' || isPlatformOwnerEmail());
+      allow delete: if isPlatformOwnerEmail() && isValidId(adminUid);
+    }
+
+    // --- Global Referees Registry ---
+    match /referees/{refId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(refId) &&
+                               incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 80 &&
+                               incoming().status in ['AVAILABLE', 'ASSIGNED', 'UNAVAILABLE'] &&
+                               isOptString(incoming(), 'nationality', 60) &&
+                               isOptString(incoming(), 'licenseLevel', 60) &&
+                               isOptInt(incoming(), 'matchCount', 0, 2000) &&
+                               isOptString(incoming(), 'photoUrl', 500) &&
+                               isOptString(incoming(), 'notes', 500) &&
+                               incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isPlatformSuperAdmin() && isValidId(refId);
+    }
+
+    // --- Global Competitions Registry ---
+    match /competitions/{compId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(compId) &&
+                               incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                               incoming().shortName is string && incoming().shortName.size() >= 2 && incoming().shortName.size() <= 16 &&
+                               incoming().status in ['ACTIVE', 'UPCOMING', 'ARCHIVED'] &&
+                               isOptString(incoming(), 'country', 60) &&
+                               isOptString(incoming(), 'season', 24) &&
+                               isOptString(incoming(), 'formatLabel', 40) &&
+                               isOptString(incoming(), 'primaryColorHex', 12) &&
+                               isOptBool(incoming(), 'featuredFlag') &&
+                               incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isPlatformSuperAdmin() && isValidId(compId);
+    }
+
+    // --- Platform News & Homepage Banners ---
+    match /platformNews/{newsId} {
+      allow get, list: if isSignedIn() && (resource.data.status == 'PUBLISHED' || isAdmin());
+      allow create, update: if isAdmin() && isValidId(newsId) &&
+                               incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 140 &&
+                               isOptString(incoming(), 'summary', 300) &&
+                               incoming().content is string && incoming().content.size() >= 2 && incoming().content.size() <= 4000 &&
+                               incoming().category is string && incoming().category.size() >= 2 && incoming().category.size() <= 40 &&
+                               incoming().authorName is string && incoming().authorName.size() >= 1 && incoming().authorName.size() <= 80 &&
+                               incoming().status in ['DRAFT', 'PUBLISHED', 'ARCHIVED'] &&
+                               isOptBool(incoming(), 'featuredFlag') &&
+                               incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isPlatformSuperAdmin() && isValidId(newsId);
+    }
+
+    // --- Global Media Center (Metadata only; https URLs enforced) ---
+    match /platformMedia/{mediaId} {
+      allow get, list: if isSignedIn() && (resource.data.status == 'APPROVED' || isAdmin());
+      allow create: if isAdmin() && isValidId(mediaId) &&
+                       incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120 &&
+                       incoming().mediaType in ['PHOTO', 'VIDEO'] &&
+                       incoming().category is string && incoming().category.size() >= 2 && incoming().category.size() <= 40 &&
+                       incoming().mediaUrl is string && incoming().mediaUrl.matches('^https://.*') && incoming().mediaUrl.size() <= 600 &&
+                       incoming().status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+                       isOptBool(incoming(), 'featuredFlag') &&
+                       isOptString(incoming(), 'description', 500) &&
+                       isOptString(incoming(), 'tournamentId', 128) &&
+                       isOptString(incoming(), 'uploaderName', 80) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if isAdmin() && isValidId(mediaId) &&
+                       incoming().mediaUrl == existing().mediaUrl &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status in ['PENDING', 'APPROVED', 'REJECTED'];
+      allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    // --- Content Reports & Moderation ---
+    match /contentReports/{reportId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(reportId) &&
+                       incoming().reporterUid == request.auth.uid &&
+                       incoming().targetType in ['USER', 'TOURNAMENT', 'MATCH', 'NEWS', 'MEDIA', 'COMMENT'] &&
+                       incoming().targetId is string && incoming().targetId.size() >= 1 && incoming().targetId.size() <= 128 &&
+                       incoming().reason is string && incoming().reason.size() >= 3 && incoming().reason.size() <= 500 &&
+                       incoming().status == 'OPEN' &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isAdmin() && isValidId(reportId) &&
+                       incoming().reporterUid == existing().reporterUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status in ['OPEN', 'REVIEWED', 'RESOLVED', 'DISMISSED'] &&
+                       isOptString(incoming(), 'resolutionNote', 500) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isPlatformSuperAdmin() && isValidId(reportId);
+    }
+
+    // --- Broadcast Notifications Log ---
+    match /broadcastNotifications/{notifId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() && isValidId(notifId) &&
+                       incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120 &&
+                       incoming().body is string && incoming().body.size() >= 2 && incoming().body.size() <= 500 &&
+                       incoming().category is string && incoming().category.size() >= 2 && incoming().category.size() <= 40 &&
+                       incoming().audience in ['ALL_USERS', 'TOURNAMENT_FOLLOWERS', 'TEAM_FOLLOWERS', 'SINGLE_USER'] &&
+                       isOptString(incoming(), 'targetId', 128) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    // --- Football Data API Configurations (Metadata only; NO secret API keys in Firestore) ---
+    match /apiConfigurations/{configId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isPlatformSuperAdmin() && isValidId(configId) &&
+                               incoming().providerName is string && incoming().providerName.size() >= 2 && incoming().providerName.size() <= 80 &&
+                               incoming().connectionStatus in ['DEMO_MODE', 'CONNECTED', 'DISCONNECTED', 'ERROR'] &&
+                               incoming().syncEnabled is bool &&
+                               isOptString(incoming(), 'lastSyncLabel', 80) &&
+                               isOptInt(incoming(), 'dailyQuota', 0, 10000000) &&
+                               isOptInt(incoming(), 'usedQuota', 0, 10000000) &&
+                               isOptString(incoming(), 'lastError', 500) &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    // --- Platform Global Settings ---
+    match /platformSettings/{settingId} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isPlatformSuperAdmin() && isValidId(settingId) &&
+                               incoming().platformName is string && incoming().platformName.size() >= 2 && incoming().platformName.size() <= 60 &&
+                               incoming().tagline is string && incoming().tagline.size() >= 2 && incoming().tagline.size() <= 100 &&
+                               incoming().maintenanceMode is bool &&
+                               isOptBool(incoming(), 'allowNewRegistrations') &&
+                               isOptBool(incoming(), 'allowTournamentCreation') &&
+                               incoming().sessionTimeoutMinutes is int && incoming().sessionTimeoutMinutes >= 5 && incoming().sessionTimeoutMinutes <= 1440 &&
+                               isOptBool(incoming(), 'requireTwoFactorForAdmins') &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    // --- Immutable Global Platform Audit Logs ---
+    match /platformAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(logId) &&
+                       isValidPlatformAuditLog(incoming()) &&
+                       (isAdmin() || incoming().action == 'ADMIN_ACCESS_CHECK');
+      allow update, delete: if false;
+    }
+
+    // --- User Profiles (Owner-isolated; Super Admin/Admin may list & suspend/reactivate) ---
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       (!('status' in incoming()) || incoming().status == 'ACTIVE') &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'language', 'themeMode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'displayName', 'photoUrl', 'status', 'language', 'themeMode',
+                         'favoriteTeams', 'favoriteLeagues', 'favoritePlayers', 'reminderMatchIds',
+                         'notifyGoals', 'notifyKickoff', 'notifyCards', 'notifyNews',
+                         'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'email', 'displayName', 'photoUrl', 'language', 'themeMode',
+                           'favoriteTeams', 'favoriteLeagues', 'favoritePlayers', 'reminderMatchIds',
+                           'notifyGoals', 'notifyKickoff', 'notifyCards', 'notifyNews', 'updatedAt'
+                         ])) ||
+                         (isPlatformSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'status', 'updatedAt'
+                         ]))
+                       );
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // User Notifications (Owner-Isolated)
+      match /notifications/{notificationId} {
+        allow get: if isOwner(userId) && isValidId(notificationId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(notificationId) &&
+                         isValidUserNotification(incoming()) &&
+                         incoming().keys().hasAll(['userId', 'title', 'body', 'category', 'readFlag', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'body', 'category', 'readFlag', 'createdAt']);
+        allow update: if isOwner(userId) && isValidId(notificationId) &&
+                         isValidUserNotification(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['readFlag']);
+        allow delete: if isOwner(userId) && isValidId(notificationId);
+      }
+    }
+
+    // --- Tournaments (Public read when visibility == PUBLIC; owner/member/admin write) ---
+    match /tournaments/{tournamentId} {
+      allow get: if isSignedIn() && isValidId(tournamentId) && (canReadSharedDoc(existing()) || isAdmin());
+      allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+      allow create: if isSignedIn() && isValidId(tournamentId) &&
+                       isValidTournament(incoming()) &&
+                       (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'memberUids', 'name', 'format', 'status', 'visibility',
+                         'registrationMode', 'maxTeams', 'groupCount', 'winPoints',
+                         'drawPoints', 'lossPoints', 'matchDurationMinutes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'memberUids', 'adminRoles', 'adminPermissions', 'requirePlayerApproval',
+                         'organizationId', 'createdBy',
+                         'name', 'shortCode', 'description',
+                         'country', 'location', 'season', 'startDate', 'endDate', 'registrationDeadline',
+                         'format', 'status', 'visibility', 'registrationMode', 'maxTeams', 'groupCount',
+                         'winPoints', 'drawPoints', 'lossPoints', 'matchDurationMinutes', 'doubleRoundRobin',
+                         'rulesText', 'sponsorName', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isSignedIn() && isValidId(tournamentId) &&
+                       isValidTournament(incoming()) &&
+                       canManageSharedDoc(existing()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'memberUids', 'adminRoles', 'adminPermissions', 'requirePlayerApproval',
+                         'organizationId', 'createdBy',
+                         'name', 'shortCode', 'description',
+                         'country', 'location', 'season', 'startDate', 'endDate', 'registrationDeadline',
+                         'format', 'status', 'visibility', 'registrationMode', 'maxTeams', 'groupCount',
+                         'winPoints', 'drawPoints', 'lossPoints', 'matchDurationMinutes', 'doubleRoundRobin',
+                         'rulesText', 'sponsorName', 'updatedAt'
+                       ]);
+      allow delete: if isSignedIn() && isValidId(tournamentId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Subcollection: Teams
+      match /teams/{teamId} {
+        allow get: if isSignedIn() && isValidId(teamId) && (canReadSharedDoc(existing()) || isAdmin());
+        allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+        allow create: if isSignedIn() && isValidId(teamId) &&
+                         isValidTeam(incoming()) &&
+                         canManageSharedDoc(get(/databases/$(database)/documents/tournaments/$(tournamentId)).data) &&
+                         incoming().ownerId == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(teamId) &&
+                         isValidTeam(incoming()) &&
+                         canManageSharedDoc(existing()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'shortName', 'country', 'groupName', 'coachName', 'stadium',
+                           'primaryColorHex', 'secondaryColorHex', 'seed', 'verified', 'visibility', 'memberUids',
+                           'tournamentId', 'globalTeamId', 'logoUrl', 'city', 'description', 'email', 'contact',
+                           'registrationStatus', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(teamId) && canManageSharedDoc(existing());
+      }
+
+      // Subcollection: Players
+      match /players/{playerId} {
+        allow get: if isSignedIn() && isValidId(playerId) && (canReadSharedDoc(existing()) || isAdmin());
+        allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+        allow create: if isSignedIn() && isValidId(playerId) &&
+                         isValidPlayer(incoming()) &&
+                         canManageSharedDoc(get(/databases/$(database)/documents/tournaments/$(tournamentId)).data) &&
+                         incoming().ownerId == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(playerId) &&
+                         isValidPlayer(incoming()) &&
+                         canManageSharedDoc(existing()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'teamId', 'teamName', 'fullName', 'nationality', 'position', 'shirtNumber',
+                           'age', 'bio', 'appearances', 'goals', 'assists', 'penalties', 'yellowCards', 'redCards',
+                           'cleanSheets', 'saves', 'minutesPlayed', 'rating', 'verified', 'visibility', 'memberUids',
+                           'tournamentId', 'globalPlayerId', 'globalTeamId', 'photoUrl', 'dateOfBirth',
+                           'squadRole', 'eligibilityStatus', 'registrationStatus', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(playerId) && canManageSharedDoc(existing());
+      }
+
+      // Subcollection: Matches
+      match /matches/{matchId} {
+        allow get: if isSignedIn() && isValidId(matchId) && (canReadSharedDoc(existing()) || isAdmin());
+        allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+        allow create: if isSignedIn() && isValidId(matchId) &&
+                         isValidMatch(incoming()) &&
+                         canManageSharedDoc(get(/databases/$(database)/documents/tournaments/$(tournamentId)).data) &&
+                         incoming().ownerId == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(matchId) &&
+                         canManageSharedDoc(existing()) &&
+                         isValidMatchUpdate(incoming(), existing());
+        allow delete: if isSignedIn() && isValidId(matchId) && canManageSharedDoc(existing());
+
+        // Subcollection: Match Events (Goals, Assists, Cards, Subs, VAR, etc.)
+        match /events/{eventId} {
+          allow get: if isSignedIn() && isValidId(eventId) && (canReadSharedDoc(existing()) || isAdmin());
+          allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+          allow create: if isSignedIn() && isValidId(eventId) &&
+                           isValidMatchEvent(incoming()) &&
+                           canManageSharedDoc(get(/databases/$(database)/documents/tournaments/$(tournamentId)).data) &&
+                           incoming().ownerId == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.ownerId;
+          allow update: if isSignedIn() && isValidId(eventId) &&
+                           isValidMatchEvent(incoming()) &&
+                           canManageSharedDoc(existing()) &&
+                           incoming().ownerId == existing().ownerId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'teamId', 'teamName', 'teamSide', 'playerId', 'playerName',
+                             'assistPlayerId', 'assistPlayerName', 'eventType', 'minute', 'extraMinute',
+                             'description', 'verificationStatus', 'updatedAt'
+                           ]);
+          allow delete: if isSignedIn() && isValidId(eventId) && canManageSharedDoc(existing());
+        }
+
+        // Subcollection: Penalty Attempts (Regular & Shootout kept separate by mode)
+        match /penaltyAttempts/{attemptId} {
+          allow get: if isSignedIn() && isValidId(attemptId) && (canReadSharedDoc(existing()) || isAdmin());
+          allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+          allow create: if isSignedIn() && isValidId(attemptId) &&
+                           isValidPenaltyAttempt(incoming()) &&
+                           canManageSharedDoc(get(/databases/$(database)/documents/tournaments/$(tournamentId)).data) &&
+                           incoming().ownerId == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.ownerId;
+          allow update: if isSignedIn() && isValidId(attemptId) &&
+                           isValidPenaltyAttempt(incoming()) &&
+                           canManageSharedDoc(existing()) &&
+                           incoming().ownerId == existing().ownerId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'shooterName', 'goalkeeperName', 'outcome', 'notes'
+                           ]);
+          allow delete: if isSignedIn() && isValidId(attemptId) && canManageSharedDoc(existing());
+        }
+      }
+
+      // Subcollection: Tournament News
+      match /news/{newsId} {
+        allow get: if isSignedIn() && isValidId(newsId) && (canReadSharedDoc(existing()) || isAdmin());
+        allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+        allow create: if isSignedIn() && isValidId(newsId) &&
+                         isValidTournamentNews(incoming()) &&
+                         canManageSharedDoc(get(/databases/$(database)/documents/tournaments/$(tournamentId)).data) &&
+                         incoming().ownerId == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(newsId) &&
+                         isValidTournamentNews(incoming()) &&
+                         canManageSharedDoc(existing()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'summary', 'content', 'category', 'authorName', 'visibility', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(newsId) && canManageSharedDoc(existing());
+      }
+
+      // Subcollection: Tournament Media
+      match /media/{mediaId} {
+        allow get: if isSignedIn() && isValidId(mediaId) && (canReadSharedDoc(existing()) || isAdmin());
+        allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+        allow create: if isSignedIn() && isValidId(mediaId) &&
+                         isValidTournamentMedia(incoming()) &&
+                         canManageSharedDoc(get(/databases/$(database)/documents/tournaments/$(tournamentId)).data) &&
+                         incoming().ownerId == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.ownerId;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(mediaId) && canManageSharedDoc(existing());
+      }
+
+      // Subcollection: Audit Logs (Immutable, restricted strictly to tournament managers & admins)
+      match /auditLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(logId) && (canManageSharedDoc(existing()) || isAdmin());
+        allow list: if isSignedIn() && (canManageSharedDoc(resource.data) || isAdmin());
+        allow create: if isSignedIn() && isValidId(logId) &&
+                         isValidAuditLog(incoming()) &&
+                         canManageSharedDoc(get(/databases/$(database)/documents/tournaments/$(tournamentId)).data) &&
+                         incoming().ownerId == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.ownerId;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
