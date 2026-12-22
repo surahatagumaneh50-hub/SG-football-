@@ -942,15 +942,25 @@ test("Match updates & Live Control Center batches stay under rule expression lim
     })
   );
 
-  // 1. Live Match Control START_MATCH atomic batch
+  // 1. Live Match Control START_MATCH atomic batch with server-synced clock fields
   const startBatch = ownerDb.batch();
+  const koTime = new Date(Date.now() - 1000);
   startBatch.update(mRef, {
     status: "LIVE",
+    matchStatus: "LIVE",
     matchPhase: "FIRST_HALF",
-    minute: 1,
+    currentPeriod: "FIRST_HALF",
+    minute: 0,
+    stoppageTime: 0,
+    stoppageTimeSeconds: 0,
+    accumulatedElapsedSeconds: 0,
+    regulationDurationMinutes: 90,
+    kickoffAt: koTime,
+    periodStartedAt: koTime,
+    lastClockUpdateAt: koTime,
     pausedFlag: false,
     officialConfirmed: false,
-    updatedAt: new Date(Date.now() - 1000),
+    updatedAt: koTime,
   });
   startBatch.set(mRef.collection("events").doc("ev_ko"), {
     ownerId: OWNER_UID,
@@ -965,15 +975,53 @@ test("Match updates & Live Control Center batches stay under rule expression lim
     assistPlayerId: "",
     assistPlayerName: "",
     eventType: "KICKOFF",
-    minute: 1,
+    minute: 0,
     extraMinute: 0,
-    description: "Kickoff! First half underway.",
+    description: "Kickoff! First half underway (00:00).",
     verificationStatus: "CONFIRMED",
     createdBy: OWNER_UID,
-    createdAt: new Date(Date.now() - 1000),
-    updatedAt: new Date(Date.now() - 1000),
+    createdAt: koTime,
+    updatedAt: koTime,
   });
   await assertSucceeds(startBatch.commit());
+
+  // 1b. Pause clock + CLOCK_PAUSED event + stoppage time
+  const pauseTime = new Date(Date.now() - 800);
+  await assertSucceeds(
+    mRef.update({
+      pausedFlag: true,
+      pausedAt: pauseTime,
+      accumulatedElapsedSeconds: 1380,
+      minute: 23,
+      stoppageTime: 3,
+      stoppageTimeSeconds: 180,
+      lastClockUpdateAt: pauseTime,
+      updatedAt: pauseTime,
+    })
+  );
+  await assertSucceeds(
+    mRef.collection("events").doc("ev_pause").set({
+      ownerId: OWNER_UID,
+      memberUids: [OWNER_UID],
+      visibility: "PUBLIC",
+      matchId: "m_full",
+      teamId: "",
+      teamName: "",
+      teamSide: "OFFICIAL",
+      playerId: "",
+      playerName: "",
+      assistPlayerId: "",
+      assistPlayerName: "",
+      eventType: "CLOCK_PAUSED",
+      minute: 23,
+      extraMinute: 0,
+      description: "Clock paused at 23:00.",
+      verificationStatus: "CONFIRMED",
+      createdBy: OWNER_UID,
+      createdAt: pauseTime,
+      updatedAt: pauseTime,
+    })
+  );
 
   // 2. Match officials & clock update
   await assertSucceeds(
@@ -996,13 +1044,15 @@ test("Match updates & Live Control Center batches stay under rule expression lim
       homeScore: 2,
       awayScore: 1,
       status: "FINISHED",
+      matchStatus: "FINISHED",
+      currentPeriod: "FULL_TIME",
       minute: 90,
       notes: "Final whistle",
       updatedAt: new Date(Date.now() - 200),
     })
   );
 
-  // 4. Security guards still enforced: non-member, out-of-range score, invalid status, immutable ownerId/createdAt, extra key
+  // 4. Security guards still enforced: non-member, out-of-range score/clock, invalid status, immutable ownerId/createdAt, extra key
   await assertFails(
     bobDb.collection("tournaments").doc("t_match").collection("matches").doc("m_full").update({
       homeScore: 9,
@@ -1011,6 +1061,12 @@ test("Match updates & Live Control Center batches stay under rule expression lim
   );
   await assertFails(
     mRef.update({ homeScore: 99, updatedAt: new Date(Date.now() - 100) })
+  );
+  await assertFails(
+    mRef.update({ stoppageTimeSeconds: 99999, updatedAt: new Date(Date.now() - 100) })
+  );
+  await assertFails(
+    mRef.update({ regulationDurationMinutes: 5, updatedAt: new Date(Date.now() - 100) })
   );
   await assertFails(
     mRef.update({ status: "INVALID", updatedAt: new Date(Date.now() - 100) })
@@ -1023,4 +1079,424 @@ test("Match updates & Live Control Center batches stay under rule expression lim
   );
 });
 
+test("Quick Goal Entry: new goal types, metadata, correction audit, reversal, and unauthorized denials", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 4000);
 
+  await assertSucceeds(aliceDb.collection("tournaments").doc("t_qg").set(baseTournament(ALICE_UID, "PUBLIC")));
+  const mRef = aliceDb.collection("tournaments").doc("t_qg").collection("matches").doc("m_qg");
+  await assertSucceeds(
+    mRef.set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      homeTeamId: "h1",
+      homeTeamName: "SG Lions",
+      homeShort: "SGL",
+      awayTeamId: "a1",
+      awayTeamName: "SG Tigers",
+      awayShort: "SGT",
+      homeScore: 0,
+      awayScore: 0,
+      roundName: "Final",
+      roundOrder: 1,
+      matchday: 1,
+      status: "LIVE",
+      matchPhase: "FIRST_HALF",
+      minute: 18,
+      pausedFlag: false,
+      officialConfirmed: false,
+      shootoutHomeScore: 0,
+      shootoutAwayScore: 0,
+      shootoutStatus: "NONE",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 1. Record COUNTER_ATTACK_GOAL with full Quick Goal metadata
+  const evCounter = mRef.collection("events").doc("qg_key_001");
+  await assertSucceeds(
+    evCounter.set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      matchId: "m_qg",
+      tournamentId: "t_qg",
+      teamId: "h1",
+      teamName: "SG Lions",
+      teamSide: "HOME",
+      playerId: "p9",
+      playerName: "Marcus Nine",
+      assistPlayerId: "p10",
+      assistPlayerName: "Leo Ten",
+      eventType: "COUNTER_ATTACK_GOAL",
+      minute: 18,
+      extraMinute: 0,
+      period: "FIRST_HALF",
+      description: "GOAL! 18' Counter-attack goal by Marcus Nine (SG Lions).",
+      mediaUrl: "https://example.com/goal1.mp4",
+      mediaType: "VIDEO",
+      isPenaltyInPlay: false,
+      verificationStatus: "CONFIRMED",
+      createdBy: ALICE_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 2. Record OTHER_GOAL with stoppage minute and PENALTY_GOAL (in normal play)
+  await assertSucceeds(
+    mRef.collection("events").doc("qg_key_002").set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      matchId: "m_qg",
+      tournamentId: "t_qg",
+      teamId: "a1",
+      teamName: "SG Tigers",
+      teamSide: "AWAY",
+      playerId: "p7",
+      playerName: "Sam Seven",
+      assistPlayerId: "",
+      assistPlayerName: "",
+      eventType: "OTHER_GOAL",
+      minute: 45,
+      extraMinute: 2,
+      period: "FIRST_HALF",
+      description: "GOAL! 45+2' Goal by Sam Seven (SG Tigers).",
+      mediaUrl: "",
+      mediaType: "",
+      isPenaltyInPlay: false,
+      verificationStatus: "CONFIRMED",
+      createdBy: ALICE_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    mRef.collection("events").doc("qg_key_003").set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      matchId: "m_qg",
+      tournamentId: "t_qg",
+      teamId: "h1",
+      teamName: "SG Lions",
+      teamSide: "HOME",
+      playerId: "p9",
+      playerName: "Marcus Nine",
+      assistPlayerId: "",
+      assistPlayerName: "",
+      eventType: "PENALTY_GOAL",
+      minute: 62,
+      extraMinute: 0,
+      period: "SECOND_HALF",
+      description: "GOAL! 62' Penalty goal (normal play) by Marcus Nine (SG Lions).",
+      mediaUrl: "content://media/picker/0/123",
+      mediaType: "IMAGE",
+      isPenaltyInPlay: true,
+      verificationStatus: "CONFIRMED",
+      createdBy: ALICE_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 3. Authorized goal correction with audit fields succeeds
+  await assertSucceeds(
+    evCounter.update({
+      playerId: "p11",
+      playerName: "Kai Eleven",
+      assistPlayerId: "",
+      assistPlayerName: "",
+      eventType: "PENALTY_GOAL",
+      minute: 19,
+      extraMinute: 1,
+      description: "GOAL! 19+1' Penalty goal (normal play) by Kai Eleven (SG Lions).",
+      isPenaltyInPlay: true,
+      correctedBy: ALICE_UID,
+      correctionReason: "VAR confirmed penalty deflected off Kai",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // 4. Reversal update succeeds
+  await assertSucceeds(
+    mRef.collection("events").doc("qg_key_002").update({
+      verificationStatus: "REVERSED",
+      description: "REVERSED: Offside in buildup",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 5. Invalid eventType rejected
+  await assertFails(
+    mRef.collection("events").doc("qg_bad_type").set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      matchId: "m_qg",
+      teamSide: "HOME",
+      eventType: "MAGIC_GOAL",
+      minute: 10,
+      verificationStatus: "CONFIRMED",
+      createdBy: ALICE_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 6. Unauthorized non-member (Bob) cannot record, correct, or reverse goals
+  await assertFails(
+    bobDb.collection("tournaments").doc("t_qg").collection("matches").doc("m_qg")
+      .collection("events").doc("qg_key_001").update({
+        playerName: "Fake Scorer",
+        correctedBy: BOB_UID,
+        correctionReason: "Hacked",
+        updatedAt: new Date(Date.now() - 200),
+      })
+  );
+  await assertFails(
+    bobDb.collection("tournaments").doc("t_qg").collection("matches").doc("m_qg")
+      .collection("events").doc("qg_key_bob").set({
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID],
+        visibility: "PUBLIC",
+        matchId: "m_qg",
+        teamSide: "AWAY",
+        eventType: "COUNTER_ATTACK_GOAL",
+        minute: 90,
+        verificationStatus: "CONFIRMED",
+        createdBy: BOB_UID,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+});
+
+test("Lineup Builder & Substitutions: manager publishes lineup, logs sub, blocks non-members and tampering", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  // 1. teamPlayers link
+  await assertSucceeds(
+    aliceDb.collection("teamPlayers").doc("g1_p1").set({
+      ownerId: ALICE_UID,
+      teamId: "g1",
+      playerId: "p1",
+      playerName: "Alex Striker",
+      shirtNumber: 10,
+      position: "FWD",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("teamPlayers").doc("g1_p1").update({
+      ownerId: ALICE_UID,
+      teamId: "g1",
+      playerId: "p1",
+      shirtNumber: 99,
+      updatedAt: now,
+    })
+  );
+
+  // 2. matchLineups publish
+  await assertSucceeds(
+    aliceDb.collection("matchLineups").doc("t1_m1_HOME").set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      tournamentId: "t1",
+      matchId: "m1",
+      teamId: "team_h",
+      teamSide: "HOME",
+      teamName: "SG Lions",
+      teamShort: "SGL",
+      teamColorHex: "#00A8FF",
+      formation: "4-3-3",
+      status: "PUBLISHED",
+      captainPlayerId: "p1",
+      viceCaptainPlayerId: "p2",
+      maxSubstitutions: 5,
+      extraTimeExtraSub: true,
+      substitutionsUsed: 0,
+      substitutionWindowsUsed: 0,
+      historySummary: ["Published 4-3-3"],
+      updatedBy: ALICE_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Public user Bob can read PUBLIC lineup, cannot modify it
+  await assertSucceeds(bobDb.collection("matchLineups").doc("t1_m1_HOME").get());
+  await assertFails(
+    bobDb.collection("matchLineups").doc("t1_m1_HOME").update({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      tournamentId: "t1",
+      matchId: "m1",
+      teamSide: "HOME",
+      formation: "5-4-1",
+      status: "PUBLISHED",
+      updatedAt: now,
+    })
+  );
+
+  // 3. lineupPlayers create & coordinate bounds validation
+  await assertSucceeds(
+    aliceDb.collection("lineupPlayers").doc("t1_m1_HOME_p1").set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      lineupId: "t1_m1_HOME",
+      tournamentId: "t1",
+      matchId: "m1",
+      teamId: "team_h",
+      teamSide: "HOME",
+      playerId: "p1",
+      fullName: "Alex Striker",
+      shirtNumber: 10,
+      primaryPosition: "FWD",
+      assignedPosition: "ST",
+      role: "STARTING_XI",
+      slotIndex: 9,
+      pitchX: 0.5,
+      pitchY: 0.15,
+      isCaptain: true,
+      isViceCaptain: false,
+      isOnPitch: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("lineupPlayers").doc("t1_m1_HOME_bad").set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      lineupId: "t1_m1_HOME",
+      tournamentId: "t1",
+      matchId: "m1",
+      teamSide: "HOME",
+      playerId: "p99",
+      role: "STARTING_XI",
+      pitchX: 2.5, // out of bounds
+      pitchY: 0.5,
+      updatedAt: now,
+    })
+  );
+
+  // 4. matchSubstitutions append-only
+  await assertSucceeds(
+    aliceDb.collection("matchSubstitutions").doc("sub_1").set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      tournamentId: "t1",
+      matchId: "m1",
+      lineupId: "t1_m1_HOME",
+      teamId: "team_h",
+      teamSide: "HOME",
+      teamName: "SG Lions",
+      playerOffId: "p1",
+      playerOffName: "Alex Striker",
+      playerOffNumber: 10,
+      playerOnId: "p18",
+      playerOnName: "Noah Fresh",
+      playerOnNumber: 18,
+      minute: 67,
+      extraMinute: 0,
+      period: "SECOND_HALF",
+      reason: "TACTICAL",
+      isException: false,
+      operatorUid: ALICE_UID,
+      operatorName: "Alice",
+      createdAt: now,
+    })
+  );
+  // Substitutions are immutable once logged
+  await assertFails(
+    aliceDb.collection("matchSubstitutions").doc("sub_1").update({ minute: 12 })
+  );
+  // Bob cannot log a substitution
+  await assertFails(
+    bobDb.collection("matchSubstitutions").doc("sub_fake").set({
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      visibility: "PUBLIC",
+      tournamentId: "t1",
+      matchId: "m1",
+      teamSide: "HOME",
+      minute: 70,
+      reason: "TACTICAL",
+      createdAt: now,
+    })
+  );
+});
+
+test("Auth & User Profile: extended schema, creator upgrade, no passwords, no admin self-escalation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  const validProfile = {
+    userId: ALICE_UID,
+    fullName: "Alice Striker",
+    email: "alice@example.com",
+    displayName: "Alice Striker",
+    profilePhoto: "https://example.com/alice.png",
+    photoUrl: "https://example.com/alice.png",
+    authenticationProvider: "EMAIL_PASSWORD",
+    emailVerified: false,
+    accountType: "NORMAL USER",
+    accountStatus: "ACTIVE",
+    status: "ACTIVE",
+    language: "en",
+    themeMode: "DARK",
+    favoriteTeams: [],
+    favoriteLeagues: [],
+    favoritePlayers: [],
+    reminderMatchIds: [],
+    notifyGoals: true,
+    notifyKickoff: true,
+    notifyCards: true,
+    notifyNews: false,
+    createdAt: past,
+    lastLoginAt: past,
+    updatedAt: past,
+  };
+
+  // Password field MUST be rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({ ...validProfile, password: "secret" })
+  );
+  // Creating directly as ADMIN MUST be rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({ ...validProfile, accountType: "ADMIN" })
+  );
+  // Normal user creation succeeds
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfile));
+  // Owner can update lastLoginAt, emailVerified, and upgrade to CREATOR
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      emailVerified: true,
+      accountType: "CREATOR",
+      lastLoginAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  // Owner CANNOT self-escalate to ADMIN
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      accountType: "ADMIN",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});

@@ -56,8 +56,12 @@ class SgFootballViewModel(
     val currentUserId: String?,
     private val userDisplayName: String = "",
     private val userPhotoUrl: String = "",
+    private val authProvider: String = "GOOGLE",
+    private val emailVerified: Boolean = false,
     val dataProvider: FootballDataProvider = OriginalOnlyFootballDataAdapter(),
-    private val connectedRepository: ConnectedRegistryRepository? = null
+    private val connectedRepository: ConnectedRegistryRepository? = null,
+    private val adminRepository: com.example.data.remote.AdminRepository? = null,
+    private val lineupRepository: com.example.data.remote.LineupRepository? = null
 ) : ViewModel() {
 
     val isAuthenticated: Boolean = !currentUserId.isNullOrBlank() && repository != null
@@ -293,6 +297,17 @@ class SgFootballViewModel(
                                 halfTimeScore = m.halfTimeScore,
                                 status = MatchStatus.fromRaw(m.status),
                                 minute = m.minute.toInt(),
+                                matchPhase = m.matchPhase.ifBlank { m.currentPeriod },
+                                stoppageTime = m.stoppageTime.toInt(),
+                                stoppageTimeSeconds = m.stoppageTimeSeconds,
+                                pausedFlag = m.pausedFlag,
+                                officialConfirmed = m.officialConfirmed,
+                                kickoffAtMillis = m.kickoffAt?.toDate()?.time,
+                                periodStartedAtMillis = m.periodStartedAt?.toDate()?.time,
+                                pausedAtMillis = m.pausedAt?.toDate()?.time,
+                                accumulatedElapsedSeconds = m.accumulatedElapsedSeconds,
+                                regulationDurationMinutes = (m.regulationDurationMinutes.takeIf { it in 20L..180L } ?: t.matchDurationMinutes.takeIf { it in 20L..180L } ?: 90L).toInt(),
+                                lastClockUpdateAtMillis = m.lastClockUpdateAt?.toDate()?.time,
                                 dateLabel = m.kickoffDate.ifBlank { m.roundName },
                                 timeLabel = m.kickoffTime,
                                 stadium = m.venue.ifBlank { t.location.ifBlank { "TBD" } },
@@ -389,7 +404,12 @@ class SgFootballViewModel(
     init {
         if (isAuthenticated) {
             viewModelScope.launch {
-                repository!!.ensureUserProfile(userDisplayName, userPhotoUrl)
+                repository!!.ensureUserProfile(
+                    displayName = userDisplayName,
+                    photoUrl = userPhotoUrl,
+                    authProvider = authProvider,
+                    emailVerified = emailVerified
+                )
             }
         }
     }
@@ -487,7 +507,12 @@ class SgFootballViewModel(
             return
         }
         viewModelScope.launch {
-            val res = repository!!.updateUserProfileFields(mapOf("displayName" to clean.take(80)))
+            val res = repository!!.updateUserProfileFields(
+                mapOf(
+                    "displayName" to clean.take(80),
+                    "fullName" to clean.take(80)
+                )
+            )
             postMessage(if (res.isSuccess) "Profile updated" else res.exceptionOrNull()?.message ?: "Update failed")
         }
     }
@@ -690,6 +715,247 @@ class SgFootballViewModel(
         viewModelScope.launch {
             val res = repository!!.updateMatchResult(tournament, match, homeScore, awayScore, status, minute, notes)
             postMessage(if (res.isSuccess) "Match result saved & standings updated!" else res.exceptionOrNull()?.message ?: "Update failed")
+        }
+    }
+
+    fun runTournamentMatchControl(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        action: com.example.domain.MatchControlAction,
+        reason: String = ""
+    ) {
+        if (!isAuthenticated) return
+        val repo = adminRepository ?: return
+        viewModelScope.launch {
+            val res = repo.executeMatchControl(tournament, match, action, reason)
+            postMessage(if (res.isSuccess) "${action.label} synced!" else res.exceptionOrNull()?.message ?: "Clock action rejected")
+        }
+    }
+
+    fun setTournamentMatchStoppage(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        stoppageMinutes: Int
+    ) {
+        if (!isAuthenticated) return
+        val repo = adminRepository ?: return
+        viewModelScope.launch {
+            val res = repo.setMatchStoppageMinutes(tournament, match, stoppageMinutes)
+            postMessage(if (res.isSuccess) "Stoppage time set to +$stoppageMinutes'" else res.exceptionOrNull()?.message ?: "Stoppage update failed")
+        }
+    }
+
+    fun observeMatchEvents(tournamentId: String, matchId: String): kotlinx.coroutines.flow.Flow<List<com.example.data.model.MatchEventDoc>> {
+        val repo = adminRepository ?: return flowOf(emptyList())
+        if (!isAuthenticated || tournamentId.isBlank() || matchId.isBlank()) return flowOf(emptyList())
+        return repo.observeMatchEvents(tournamentId, matchId).safeListCatch("events_${matchId}")
+    }
+
+    fun observeMatchLineups(tournamentId: String, matchId: String): kotlinx.coroutines.flow.Flow<List<com.example.data.model.MatchLineupDoc>> {
+        val repo = lineupRepository ?: return flowOf(emptyList())
+        if (!isAuthenticated || tournamentId.isBlank() || matchId.isBlank()) return flowOf(emptyList())
+        return repo.observeMatchLineups(tournamentId, matchId).safeListCatch("lineups_${matchId}")
+    }
+
+    fun observeMatchLineupPlayers(tournamentId: String, matchId: String): kotlinx.coroutines.flow.Flow<List<com.example.data.model.LineupPlayerDoc>> {
+        val repo = lineupRepository ?: return flowOf(emptyList())
+        if (!isAuthenticated || tournamentId.isBlank() || matchId.isBlank()) return flowOf(emptyList())
+        return repo.observeMatchLineupPlayers(tournamentId, matchId).safeListCatch("lineupPlayers_${matchId}")
+    }
+
+    fun observeMatchSubstitutions(tournamentId: String, matchId: String): kotlinx.coroutines.flow.Flow<List<com.example.data.model.MatchSubstitutionDoc>> {
+        val repo = lineupRepository ?: return flowOf(emptyList())
+        if (!isAuthenticated || tournamentId.isBlank() || matchId.isBlank()) return flowOf(emptyList())
+        return repo.observeMatchSubstitutions(tournamentId, matchId).safeListCatch("subs_${matchId}")
+    }
+
+    fun saveTournamentLineup(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        sub: com.example.ui.components.LineupSaveSubmission,
+        existingLineup: com.example.data.model.MatchLineupDoc?,
+        existingPlayers: List<com.example.data.model.LineupPlayerDoc>
+    ) {
+        if (!isAuthenticated) return
+        val repo = lineupRepository ?: return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repo.saveLineup(
+                tournament = tournament, match = match, teamSide = sub.teamSide, teamId = sub.teamId,
+                teamName = sub.teamName, teamShort = sub.teamShort, teamColorHex = sub.teamColorHex,
+                coachName = sub.coachName, formation = sub.formation, slots = sub.slots, bench = sub.bench,
+                captainPlayerId = sub.captainPlayerId, viceCaptainPlayerId = sub.viceCaptainPlayerId,
+                maxSubstitutions = sub.maxSubstitutions, extraTimeExtraSub = sub.extraTimeExtraSub,
+                targetStatus = sub.targetStatus, existingLineup = existingLineup, existingLineupPlayers = existingPlayers
+            )
+            _actionBusy.value = false
+            postMessage(if (res.isSuccess) "Lineup ${sub.targetStatus.label.lowercase()}!" else res.exceptionOrNull()?.message ?: "Lineup save failed")
+        }
+    }
+
+    fun addPlayerForTournamentLineup(
+        tournament: TournamentDoc,
+        req: com.example.ui.components.NewPlayerFromLineupRequest,
+        existingPlayers: List<TournamentPlayerDoc>,
+        onCreated: (TournamentPlayerDoc) -> Unit
+    ) {
+        if (!isAuthenticated) return
+        val repo = lineupRepository ?: return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repo.addOrCreatePlayerForTeam(
+                tournament = tournament, teamId = req.teamId, globalTeamId = req.globalTeamId,
+                teamName = req.teamName, fullName = req.fullName, shirtNumber = req.shirtNumber,
+                position = req.position, nationality = req.nationality, dateOfBirth = req.dateOfBirth,
+                photoUrl = req.photoUrl, existingGlobalPlayers = globalPlayers.value,
+                existingTournamentPlayers = existingPlayers
+            )
+            _actionBusy.value = false
+            val doc = res.getOrNull()
+            if (doc != null) {
+                onCreated(doc)
+                postMessage("Added ${doc.fullName} to global DB & lineup!")
+            } else {
+                postMessage(res.exceptionOrNull()?.message ?: "Player creation failed")
+            }
+        }
+    }
+
+    fun executeTournamentSubstitution(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        sub: com.example.ui.components.LiveSubstitutionSubmission
+    ) {
+        if (!isAuthenticated) return
+        val repo = lineupRepository ?: return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repo.executeLiveSubstitution(
+                tournament = tournament, match = match, lineup = sub.lineup, playerOff = sub.playerOff,
+                playerOn = sub.playerOn, minute = sub.minute, extraMinute = sub.extraMinute,
+                reason = sub.reason, notes = sub.notes, isException = sub.isException,
+                exceptionReason = sub.exceptionReason
+            )
+            _actionBusy.value = false
+            postMessage(if (res.isSuccess) "Substitution ${sub.minute}' confirmed!" else res.exceptionOrNull()?.message ?: "Substitution failed")
+        }
+    }
+
+    fun changeTournamentFormationLive(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        lineup: com.example.data.model.MatchLineupDoc,
+        onPitch: List<com.example.data.model.LineupPlayerDoc>,
+        newFormation: String,
+        minute: Int
+    ) {
+        if (!isAuthenticated) return
+        val repo = lineupRepository ?: return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repo.changeFormationLive(tournament, match, lineup, onPitch, newFormation, minute)
+            _actionBusy.value = false
+            postMessage(if (res.isSuccess) "Formation updated to $newFormation" else res.exceptionOrNull()?.message ?: "Formation update failed")
+        }
+    }
+
+    fun changeTournamentCaptainLive(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        lineup: com.example.data.model.MatchLineupDoc,
+        allPlayers: List<com.example.data.model.LineupPlayerDoc>,
+        newCaptain: com.example.data.model.LineupPlayerDoc,
+        minute: Int
+    ) {
+        if (!isAuthenticated) return
+        val repo = lineupRepository ?: return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repo.changeCaptainLive(tournament, match, lineup, allPlayers, newCaptain, minute)
+            _actionBusy.value = false
+            postMessage(if (res.isSuccess) "Captain updated to #${newCaptain.shirtNumber} ${newCaptain.fullName}" else res.exceptionOrNull()?.message ?: "Captain update failed")
+        }
+    }
+
+    fun recordTournamentQuickGoal(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        idempotencyKey: String,
+        teamSide: String,
+        teamId: String,
+        teamName: String,
+        scorerId: String,
+        scorerName: String,
+        assistId: String,
+        assistName: String,
+        goalType: com.example.data.model.LiveEventType,
+        matchMinute: Int,
+        extraMinute: Int,
+        period: String,
+        description: String,
+        mediaUrl: String,
+        mediaType: String
+    ) {
+        if (!isAuthenticated) return
+        val repo = adminRepository ?: return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repo.recordQuickGoal(
+                tournament = tournament, match = match, idempotencyKey = idempotencyKey,
+                teamSide = teamSide, teamId = teamId, teamName = teamName,
+                scorerPlayerId = scorerId, scorerPlayerName = scorerName,
+                assistPlayerId = assistId, assistPlayerName = assistName,
+                goalType = goalType, matchMinute = matchMinute, extraMinute = extraMinute,
+                period = period, description = description, mediaUrl = mediaUrl, mediaType = mediaType
+            )
+            _actionBusy.value = false
+            postMessage(if (res.isSuccess) "GOAL confirmed & synced!" else res.exceptionOrNull()?.message ?: "Goal save failed")
+        }
+    }
+
+    fun correctTournamentGoal(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        oldEvent: com.example.data.model.MatchEventDoc,
+        newScorerId: String,
+        newScorerName: String,
+        newAssistId: String,
+        newAssistName: String,
+        newGoalType: com.example.data.model.LiveEventType,
+        newMinute: Int,
+        newExtraMinute: Int,
+        newDescription: String,
+        reason: String
+    ) {
+        if (!isAuthenticated) return
+        val repo = adminRepository ?: return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repo.correctGoalEvent(
+                tournament = tournament, match = match, oldEvent = oldEvent,
+                newScorerId = newScorerId, newScorerName = newScorerName,
+                newAssistId = newAssistId, newAssistName = newAssistName,
+                newGoalType = newGoalType, newMinute = newMinute, newExtraMinute = newExtraMinute,
+                newDescription = newDescription, reason = reason
+            )
+            _actionBusy.value = false
+            postMessage(if (res.isSuccess) "Goal corrected & stats updated!" else res.exceptionOrNull()?.message ?: "Correction failed")
+        }
+    }
+
+    fun reverseTournamentEvent(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        event: com.example.data.model.MatchEventDoc,
+        reason: String
+    ) {
+        if (!isAuthenticated) return
+        val repo = adminRepository ?: return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repo.reverseMatchEvent(tournament, match, event, reason)
+            _actionBusy.value = false
+            postMessage(if (res.isSuccess) "Goal reversed & stats adjusted!" else res.exceptionOrNull()?.message ?: "Reverse failed")
         }
     }
 

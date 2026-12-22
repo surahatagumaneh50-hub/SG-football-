@@ -26,6 +26,10 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import coil.compose.AsyncImage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -135,27 +139,72 @@ fun ProfileScreen(
                         .padding(16.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val avatarUrl = userProfile?.profilePhoto?.ifBlank { userProfile.photoUrl }.orEmpty()
                         Box(
                             modifier = Modifier
-                                .size(56.dp)
+                                .size(60.dp)
                                 .clip(CircleShape)
                                 .background(Brush.linearGradient(listOf(SgPrimaryBlue, SgAccentBlue))),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                            if (isAuthenticated && avatarUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = avatarUrl,
+                                    contentDescription = "Profile photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                )
+                            } else {
+                                Icon(Icons.Default.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
                         }
                         Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            val displayLabel = userProfile?.fullName
+                                ?.ifBlank { userProfile.displayName }
+                                ?.ifBlank { userDisplayName ?: "SG Manager" }
+                                ?: userDisplayName?.ifBlank { "SG Manager" }
+                                ?: "SG Manager"
                             Text(
-                                text = if (isAuthenticated) (userProfile?.displayName?.ifBlank { userDisplayName ?: "SG Manager" } ?: userDisplayName ?: "SG Manager") else "Guest",
+                                text = if (isAuthenticated) displayLabel else "Guest",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = Color.White
                             )
                             Text(
-                                text = if (isAuthenticated) (userEmail ?: "Signed in with Google") else "Sign in to sync tournaments to Firestore",
+                                text = if (isAuthenticated) (userEmail ?: userProfile?.email.orEmpty().ifBlank { "Signed in" }) else "Sign in to sync tournaments to Firestore",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SgSecondaryBlue
                             )
+                            if (isAuthenticated) {
+                                val acctType = if (creatorProfile != null || myOrganizations.isNotEmpty()) "CREATOR" else (userProfile?.accountType?.ifBlank { "NORMAL USER" } ?: "NORMAL USER")
+                                val providerLabel = if (userProfile?.authenticationProvider == "EMAIL_PASSWORD") "Email" else "Google"
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (acctType == "CREATOR") SgSuccessGreen.copy(alpha = 0.2f) else SgPrimaryBlue.copy(alpha = 0.2f)
+                                    ) {
+                                        Text(
+                                            text = acctType,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (acctType == "CREATOR") SgSuccessGreen else SgSecondaryBlue,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = providerLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (userProfile?.emailVerified == true) {
+                                        Icon(
+                                            Icons.Rounded.Verified,
+                                            contentDescription = "Email verified",
+                                            tint = SgSuccessGreen,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                         if (isAuthenticated) {
                             IconButton(onClick = { editingName = true }) {

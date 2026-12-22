@@ -170,14 +170,18 @@ fun AdminDashboardSection(
                     Text("No live matches currently running in the selected tournament.", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
                 } else {
                     liveList.forEach { m ->
+                        val clockSnap = com.example.ui.components.rememberMatchClockSnapshot(m)
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("${m.homeTeamName} ${m.homeScore} - ${m.awayScore} ${m.awayTeamName}", style = MaterialTheme.typography.titleSmall, color = SgTextMain)
-                                Text("${m.minute}' · ${m.matchPhase} · ${m.venue}", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    com.example.ui.components.LiveClockBadge(snapshot = clockSnap, compact = true)
+                                    Text("${clockSnap.periodLabel} · ${m.venue}", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary, maxLines = 1)
+                                }
                             }
                             TextButton(onClick = { onOpenMatch(m.id); onNavigate(AdminNavSection.LIVE_CONTROL) }) { Text("Control") }
                         }

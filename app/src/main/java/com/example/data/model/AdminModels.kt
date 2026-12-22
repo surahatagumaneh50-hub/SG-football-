@@ -100,8 +100,10 @@ enum class LiveEventType(
     GOAL("Normal Goal", isGoal = true, badgeColorHex = "#00D26A"),
     PENALTY_GOAL("Penalty Goal", isGoal = true, isPenaltyEvent = true, badgeColorHex = "#00D26A"),
     OWN_GOAL("Own Goal", isGoal = true, badgeColorHex = "#FF304F"),
-    FREE_KICK_GOAL("Free-Kick Goal", isGoal = true, badgeColorHex = "#00D26A"),
+    FREE_KICK_GOAL("Free Kick Goal", isGoal = true, badgeColorHex = "#00D26A"),
     HEADER_GOAL("Header Goal", isGoal = true, badgeColorHex = "#00D26A"),
+    COUNTER_ATTACK_GOAL("Counter-Attack Goal", isGoal = true, badgeColorHex = "#00D26A"),
+    OTHER_GOAL("Other", isGoal = true, badgeColorHex = "#00D26A"),
     EXTRA_TIME_GOAL("Extra-Time Goal", isGoal = true, badgeColorHex = "#38BDF8"),
     SHOOTOUT_GOAL("Shootout Goal", isGoal = false, isPenaltyEvent = true, badgeColorHex = "#38BDF8"),
     PENALTY_AWARDED("Penalty Awarded", isPenaltyEvent = true, badgeColorHex = "#FFC928"),
@@ -120,11 +122,20 @@ enum class LiveEventType(
     FREE_KICK("Free Kick", badgeColorHex = "#38BDF8"),
     KICKOFF("Kickoff", badgeColorHex = "#00D26A"),
     HALF_TIME("Half-Time", badgeColorHex = "#A7B0BE"),
-    FULL_TIME("Full-Time", badgeColorHex = "#00A8FF");
+    FULL_TIME("Full-Time", badgeColorHex = "#00A8FF"),
+    CLOCK_PAUSED("Clock Paused", badgeColorHex = "#FFC928"),
+    CLOCK_RESUMED("Clock Resumed", badgeColorHex = "#00D26A"),
+    STOPPAGE_ADDED("Stoppage Time", badgeColorHex = "#38BDF8"),
+    FORMATION_CHANGE("Formation Change", badgeColorHex = "#38BDF8"),
+    CAPTAIN_CHANGE("Captain Change", badgeColorHex = "#FFC928");
 
     companion object {
         val goalTypes: List<LiveEventType> = listOf(
-            GOAL, PENALTY_GOAL, OWN_GOAL, FREE_KICK_GOAL, HEADER_GOAL, EXTRA_TIME_GOAL, SHOOTOUT_GOAL
+            GOAL, PENALTY_GOAL, FREE_KICK_GOAL, HEADER_GOAL, OWN_GOAL, COUNTER_ATTACK_GOAL, OTHER_GOAL, EXTRA_TIME_GOAL, SHOOTOUT_GOAL
+        )
+
+        val quickGoalTypes: List<LiveEventType> = listOf(
+            GOAL, PENALTY_GOAL, FREE_KICK_GOAL, HEADER_GOAL, OWN_GOAL, COUNTER_ATTACK_GOAL, OTHER_GOAL
         )
 
         fun fromRaw(raw: String?): LiveEventType =
@@ -181,6 +192,7 @@ data class MatchEventDoc(
     val memberUids: List<String> = emptyList(),
     val visibility: String = "PUBLIC",
     val matchId: String = "",
+    val tournamentId: String = "",
     val teamId: String = "",
     val teamName: String = "",
     val teamSide: String = "HOME",
@@ -191,9 +203,15 @@ data class MatchEventDoc(
     val eventType: String = LiveEventType.GOAL.name,
     val minute: Long = 0L,
     val extraMinute: Long = 0L,
+    val period: String = "",
     val description: String = "",
+    val mediaUrl: String = "",
+    val mediaType: String = "",
+    val isPenaltyInPlay: Boolean = false,
     val verificationStatus: String = "CONFIRMED",
     val createdBy: String = "",
+    val correctedBy: String = "",
+    val correctionReason: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

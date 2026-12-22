@@ -74,14 +74,15 @@ fun AdminUsersSection(
             AdminCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(u.displayName, style = MaterialTheme.typography.titleSmall, color = SgTextMain)
+                        Text(u.fullName.ifBlank { u.displayName }, style = MaterialTheme.typography.titleSmall, color = SgTextMain)
                         Text("${u.email.ifBlank { "No email synced" }} · UID: ${u.userId.take(10)}…", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
-                        Text("Favorites: ${u.favoriteTeams.size} teams · ${u.favoriteLeagues.size} leagues", style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
+                        Text("${u.accountType.ifBlank { "NORMAL USER" }} · ${u.authenticationProvider} · ${if (u.emailVerified) "Verified" else "Unverified"}", style = MaterialTheme.typography.labelSmall, color = SgPrimaryBlue)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        AdminStatusPill(u.status, if (u.status == "ACTIVE") SgSuccessGreen else SgLiveRed)
-                        TextButton(onClick = { onSetStatus(u, if (u.status == "ACTIVE") "SUSPENDED" else "ACTIVE") }) {
-                            Text(if (u.status == "ACTIVE") "Suspend" else "Reactivate")
+                        val effectiveStatus = u.accountStatus.ifBlank { u.status }
+                        AdminStatusPill(effectiveStatus, if (effectiveStatus == "ACTIVE") SgSuccessGreen else SgLiveRed)
+                        TextButton(onClick = { onSetStatus(u, if (effectiveStatus == "ACTIVE") "SUSPENDED" else "ACTIVE") }) {
+                            Text(if (effectiveStatus == "ACTIVE") "Suspend" else "Reactivate")
                         }
                     }
                 }

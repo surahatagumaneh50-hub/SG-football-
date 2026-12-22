@@ -298,6 +298,19 @@ class CreatorOrgRepository(
                 )
             )
             batch.commit().await()
+            // Upgrade the existing user's single account record to CREATOR (never creating a second account)
+            try {
+                db.collection("users").document(uid).update(
+                    mapOf(
+                        "accountType" to "CREATOR",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Non-fatal if user doc was not yet synced
+            }
             Result.success(orgRef.id)
         } catch (e: CancellationException) {
             throw e

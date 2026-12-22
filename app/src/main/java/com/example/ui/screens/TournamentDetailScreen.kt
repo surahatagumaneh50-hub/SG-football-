@@ -431,19 +431,13 @@ private fun QuickCountCard(label: String, value: String, color: Color, modifier:
 @Composable
 private fun TournamentMatchRow(m: TournamentMatchDoc) {
     val status = MatchStatus.fromRaw(m.status)
+    val clockSnap = com.example.ui.components.rememberMatchClockSnapshot(m)
     Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${m.roundName} · ${m.venue}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    text = if (status == MatchStatus.LIVE) "LIVE ${m.minute}'" else status.label.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (status) {
-                        MatchStatus.LIVE -> SgLiveRed
-                        MatchStatus.FINISHED -> SgSuccessGreen
-                        else -> SgSecondaryBlue
-                    }
-                )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("${m.roundName} · ${m.venue}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1)
+                Spacer(Modifier.width(6.dp))
+                com.example.ui.components.LiveClockBadge(snapshot = clockSnap, compact = true)
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

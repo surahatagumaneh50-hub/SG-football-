@@ -105,51 +105,50 @@ fun LiveMatchHeroCard(
     onOpenMatch: () -> Unit,
     onWatchLive: () -> Unit
 ) {
+    val clockSnap = rememberMatchClockSnapshot(match)
     Surface(
         onClick = onOpenMatch,
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, SgPrimaryBlue.copy(alpha = 0.45f)),
+        border = BorderStroke(
+            width = if (clockSnap.isRunning) 1.25.dp else 1.dp,
+            color = if (clockSnap.isRunning) SgLiveRed.copy(alpha = 0.65f) else SgPrimaryBlue.copy(alpha = 0.45f)
+        ),
         color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .testTag("live_match_card_${match.id}")
     ) {
-        Box(
-            modifier = Modifier
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color(0xFF0D1D38),
-                            Color(0xFF0B2954),
-                            Color(0xFF0A1A32)
-                        )
+        Column(
+            modifier = Modifier.background(
+                Brush.horizontalGradient(
+                    listOf(
+                        if (clockSnap.isRunning) Color(0xFF211220) else Color(0xFF0D1D38),
+                        Color(0xFF0B2954),
+                        Color(0xFF0A1A32)
                     )
                 )
-                .padding(14.dp)
+            )
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(SgLiveRed)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text("LIVE", style = MaterialTheme.typography.labelSmall, color = Color.White)
+            Box(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LiveClockBadge(snapshot = clockSnap, compact = false)
+                            if (clockSnap.periodLabel.isNotBlank() && clockSnap.isLive) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = clockSnap.periodLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1
+                                )
+                            }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "${match.minute}'",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -228,6 +227,29 @@ fun LiveMatchHeroCard(
                             maxLines = 1
                         )
                     }
+                    }
+                }
+            }
+            if (clockSnap.isLive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.1f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(clockSnap.progressFraction.coerceIn(0.02f, 1f))
+                            .height(3.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        (if (clockSnap.isPaused) SgWarningYellow else SgLiveRed).copy(alpha = 0.7f),
+                                        if (clockSnap.isPaused) SgWarningYellow else SgLiveRed
+                                    )
+                                )
+                            )
+                    )
                 }
             }
         }
@@ -257,18 +279,43 @@ fun UpcomingMatchRowCard(
                 .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.width(68.dp)) {
+            val rowClock = rememberMatchClockSnapshot(match)
+            Column(modifier = Modifier.width(88.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    if (rowClock.isRunning) {
+                        LiveBeaconDot(color = SgLiveRed, active = true, dotSizeDp = 5f)
+                    }
+                    Text(
+                        text = when {
+                            match.status == MatchStatus.LIVE && rowClock.isRunning -> rowClock.displayClock
+                            match.status == MatchStatus.LIVE -> rowClock.livePillText
+                            match.status == MatchStatus.FINISHED -> "FT"
+                            else -> match.dateLabel
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum",
+                            fontFamily = if (rowClock.isRunning || rowClock.isPaused) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
+                            fontWeight = if (rowClock.isRunning) FontWeight.ExtraBold else FontWeight.Medium
+                        ),
+                        color = when {
+                            rowClock.isRunning -> SgLiveRed
+                            rowClock.isPaused && rowClock.isLive -> SgWarningYellow
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1
+                    )
+                }
                 Text(
-                    text = if (match.status == MatchStatus.LIVE) "LIVE" else match.dateLabel,
+                    text = if (match.status == MatchStatus.LIVE) {
+                        if (rowClock.stoppageLabel.isNotEmpty()) "${rowClock.periodLabel} ${rowClock.stoppageLabel}" else rowClock.periodLabel
+                    } else match.timeLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (match.status == MatchStatus.LIVE) SgLiveRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-                Text(
-                    text = match.timeLabel,
-                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             TeamCrestBadge(match.homeTeam.shortName, match.homeTeam.primaryColorHex, 28.dp, match.homeTeam.secondaryColorHex)

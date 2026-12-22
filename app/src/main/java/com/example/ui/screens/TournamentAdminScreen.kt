@@ -22,6 +22,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.foundation.layout.size
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -101,6 +107,37 @@ fun TournamentAdminScreen(
     onUpdatePlayerStats: (TournamentPlayerDoc, Int, Int, Int, Int, Int, Int, Int, Double) -> Unit,
     onGenerateFixtures: () -> Unit,
     onUpdateMatchResult: (TournamentMatchDoc, Int, Int, String, Int, String) -> Unit,
+    onMatchControl: (TournamentMatchDoc, com.example.domain.MatchControlAction) -> Unit = { _, _ -> },
+    onSetStoppage: (TournamentMatchDoc, Int) -> Unit = { _, _ -> },
+    onQuickGoal: (TournamentMatchDoc, com.example.ui.components.QuickGoalSubmission) -> Unit = { _, _ -> },
+    observeMatchLineups: (String) -> Flow<List<com.example.data.model.MatchLineupDoc>> = { flowOf(emptyList()) },
+    observeMatchLineupPlayers: (String) -> Flow<List<com.example.data.model.LineupPlayerDoc>> = { flowOf(emptyList()) },
+    observeMatchSubstitutions: (String) -> Flow<List<com.example.data.model.MatchSubstitutionDoc>> = { flowOf(emptyList()) },
+    onSaveLineup: (
+        TournamentMatchDoc,
+        com.example.ui.components.LineupSaveSubmission,
+        com.example.data.model.MatchLineupDoc?,
+        List<com.example.data.model.LineupPlayerDoc>
+    ) -> Unit = { _, _, _, _ -> },
+    onAddNewPlayerFromLineup: (
+        com.example.ui.components.NewPlayerFromLineupRequest,
+        (TournamentPlayerDoc) -> Unit
+    ) -> Unit = { _, _ -> },
+    onExecuteSubstitution: (TournamentMatchDoc, com.example.ui.components.LiveSubstitutionSubmission) -> Unit = { _, _ -> },
+    onLiveFormationChange: (
+        TournamentMatchDoc,
+        com.example.data.model.MatchLineupDoc,
+        List<com.example.data.model.LineupPlayerDoc>,
+        String,
+        Int
+    ) -> Unit = { _, _, _, _, _ -> },
+    onLiveCaptainChange: (
+        TournamentMatchDoc,
+        com.example.data.model.MatchLineupDoc,
+        List<com.example.data.model.LineupPlayerDoc>,
+        com.example.data.model.LineupPlayerDoc,
+        Int
+    ) -> Unit = { _, _, _, _, _ -> },
     onPublishNews: (title: String, summary: String, content: String, category: String) -> Unit,
     onAddMedia: (title: String, desc: String, type: String, category: String, url: String, album: String) -> Unit,
     onUpdateAdminPermissions: (uid: String, role: String, permissions: List<String>) -> Unit,
@@ -195,18 +232,174 @@ fun TournamentAdminScreen(
     }
 
     if (editingMatch != null) {
-        val m = editingMatch!!
-        var hs by remember(m.id) { mutableStateOf(m.homeScore.toString()) }
-        var ascore by remember(m.id) { mutableStateOf(m.awayScore.toString()) }
-        var minute by remember(m.id) { mutableStateOf(m.minute.toString()) }
-        var status by remember(m.id) { mutableStateOf(m.status) }
+        val m = matches.firstOrNull { it.id == editingMatch!!.id } ?: editingMatch!!
+        val liveClock = com.example.ui.components.rememberMatchClockSnapshot(m)
+        var hs by remember(m.id, m.homeScore) { mutableStateOf(m.homeScore.toString()) }
+        var ascore by remember(m.id, m.awayScore) { mutableStateOf(m.awayScore.toString()) }
+        var minute by remember(m.id) { mutableStateOf(liveClock.minuteForEvent.toString()) }
+        var status by remember(m.id, m.status) { mutableStateOf(m.status) }
         var notes by remember(m.id) { mutableStateOf(m.notes) }
+        var stoppageInput by remember(m.id, m.stoppageTime) { mutableStateOf(m.stoppageTime.toString()) }
+        var quickGoalSide by remember(m.id) { mutableStateOf<String?>(null) }
+        var showLineupBuilder by remember(m.id) { mutableStateOf(false) }
+        var showSubstitutionDialog by remember(m.id) { mutableStateOf(false) }
+
+        val matchLineups by remember(m.id) { observeMatchLineups(m.id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val matchLineupPlayers by remember(m.id) { observeMatchLineupPlayers(m.id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val matchSubstitutions by remember(m.id) { observeMatchSubstitutions(m.id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+        if (quickGoalSide != null) {
+            com.example.ui.components.QuickGoalEntryDialog(
+                match = m,
+                teamSide = quickGoalSide!!,
+                players = players,
+                onDismiss = { quickGoalSide = null },
+                onConfirm = { sub ->
+                    onQuickGoal(m, sub)
+                    quickGoalSide = null
+                }
+            )
+        }
+
+        if (showLineupBuilder) {
+            com.example.ui.components.LineupBuilderDialog(
+                match = m,
+                teams = teams,
+                tournamentPlayers = players,
+                matchLineups = matchLineups,
+                matchLineupPlayers = matchLineupPlayers,
+                matchSubstitutions = matchSubstitutions,
+                isBusy = isBusy,
+                onDismiss = { showLineupBuilder = false },
+                onSaveLineup = { sub ->
+                    val existing = matchLineups.firstOrNull { it.teamSide.equals(sub.teamSide, true) }
+                    val existingPs = matchLineupPlayers.filter { it.teamSide.equals(sub.teamSide, true) }
+                    onSaveLineup(m, sub, existing, existingPs)
+                },
+                onAddNewPlayer = onAddNewPlayerFromLineup,
+                onLiveFormationChange = { lineup, onPitch, newFmt, min ->
+                    onLiveFormationChange(m, lineup, onPitch, newFmt, min)
+                },
+                onLiveCaptainChange = { lineup, allPs, newCapt, min ->
+                    onLiveCaptainChange(m, lineup, allPs, newCapt, min)
+                },
+                onExecuteSubstitution = { sub ->
+                    onExecuteSubstitution(m, sub)
+                }
+            )
+        }
+
+        if (showSubstitutionDialog) {
+            com.example.ui.components.LiveSubstitutionDialog(
+                match = m,
+                lineups = matchLineups,
+                lineupPlayers = matchLineupPlayers,
+                onDismiss = { showSubstitutionDialog = false },
+                onConfirm = { sub ->
+                    onExecuteSubstitution(m, sub)
+                    showSubstitutionDialog = false
+                }
+            )
+        }
 
         AlertDialog(
             onDismissRequest = { editingMatch = null },
             title = { Text("${m.homeShort} vs ${m.awayShort}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.example.ui.components.LiveScoreboardClockPanel(snapshot = liveClock)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showLineupBuilder = true },
+                            enabled = !isBusy,
+                            border = BorderStroke(1.dp, SgPrimaryBlue.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SgPrimaryBlue),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("tourn_create_lineup_button")
+                        ) {
+                            Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (matchLineups.isNotEmpty()) "LINEUP" else "CREATE LINEUP", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (m.status == "LIVE") {
+                            Button(
+                                onClick = { showSubstitutionDialog = true },
+                                enabled = !isBusy,
+                                colors = ButtonDefaults.buttonColors(containerColor = SgPrimaryBlue, contentColor = Color(0xFF001423)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("tourn_substitution_button")
+                            ) {
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("SUB", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    if (m.status == "LIVE") {
+                        com.example.ui.components.QuickGoalButtonsRow(
+                            match = m,
+                            enabled = !isBusy,
+                            onGoalHome = { quickGoalSide = "HOME" },
+                            onGoalAway = { quickGoalSide = "AWAY" }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        when (m.status) {
+                            "SCHEDULED", "POSTPONED" -> {
+                                Button(
+                                    onClick = { onMatchControl(m, com.example.domain.MatchControlAction.START_MATCH) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = SgSuccessGreen, contentColor = Color(0xFF001A0C))
+                                ) { Text("START MATCH") }
+                            }
+                            "LIVE" -> {
+                                if (m.pausedFlag) {
+                                    if (m.matchPhase == "HALF_TIME") {
+                                        Button(
+                                            onClick = { onMatchControl(m, com.example.domain.MatchControlAction.START_SECOND_HALF) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = SgSuccessGreen, contentColor = Color(0xFF001A0C))
+                                        ) { Text("START 2ND HALF") }
+                                    } else {
+                                        Button(
+                                            onClick = { onMatchControl(m, com.example.domain.MatchControlAction.RESUME_MATCH) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = SgSuccessGreen, contentColor = Color(0xFF001A0C))
+                                        ) { Text("RESUME") }
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onMatchControl(m, com.example.domain.MatchControlAction.PAUSE_MATCH) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SgWarningYellow, contentColor = Color(0xFF1A1400))
+                                    ) { Text("PAUSE") }
+                                    if (m.matchPhase == "FIRST_HALF") {
+                                        Button(
+                                            onClick = { onMatchControl(m, com.example.domain.MatchControlAction.HALF_TIME) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = SgPrimaryBlue, contentColor = Color(0xFF001423))
+                                        ) { Text("HALF-TIME") }
+                                    }
+                                }
+                                Button(
+                                    onClick = { onMatchControl(m, com.example.domain.MatchControlAction.CONFIRM_FULL_TIME) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = SgLiveRed)
+                                ) { Text("FULL-TIME") }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    if (m.status == "LIVE") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = stoppageInput,
+                                onValueChange = { stoppageInput = it },
+                                label = { Text("Stoppage +min") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(onClick = { onSetStoppage(m, stoppageInput.toIntOrNull() ?: 0) }) { Text("Set") }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = hs, onValueChange = { hs = it }, label = { Text(m.homeShort) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                         OutlinedTextField(value = ascore, onValueChange = { ascore = it }, label = { Text(m.awayShort) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
@@ -222,11 +415,11 @@ fun TournamentAdminScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    onUpdateMatchResult(m, hs.toIntOrNull() ?: 0, ascore.toIntOrNull() ?: 0, status, minute.toIntOrNull() ?: 90, notes)
+                    onUpdateMatchResult(m, hs.toIntOrNull() ?: 0, ascore.toIntOrNull() ?: 0, status, minute.toIntOrNull() ?: liveClock.minuteForEvent, notes)
                     editingMatch = null
                 }) { Text("Save Result") }
             },
-            dismissButton = { TextButton(onClick = { editingMatch = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { editingMatch = null }) { Text("Close") } }
         )
     }
 
@@ -309,11 +502,15 @@ fun TournamentAdminScreen(
                         Text("Fixtures carry global team IDs & update only this tournament's standings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     items(matches, key = { it.id }) { m ->
+                        val clockSnap = com.example.ui.components.rememberMatchClockSnapshot(m)
                         Surface(onClick = { editingMatch = m }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("${m.homeShort} vs ${m.awayShort} (${m.roundName})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                    Text("Status: ${MatchStatus.fromRaw(m.status).label} · Tap to edit score", style = MaterialTheme.typography.bodySmall, color = SgSecondaryBlue)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        com.example.ui.components.LiveClockBadge(snapshot = clockSnap, compact = true)
+                                        Text("Tap for clock & score", style = MaterialTheme.typography.bodySmall, color = SgSecondaryBlue)
+                                    }
                                 }
                                 Text("${m.homeScore} - ${m.awayScore}", style = MaterialTheme.typography.titleMedium, color = SgSuccessGreen)
                             }

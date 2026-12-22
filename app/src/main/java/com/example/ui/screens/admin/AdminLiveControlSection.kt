@@ -24,6 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,14 +54,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.LineupPlayerDoc
 import com.example.data.model.LiveEventType
 import com.example.data.model.MatchEventDoc
+import com.example.data.model.MatchLineupDoc
 import com.example.data.model.MatchPhase
+import com.example.data.model.MatchSubstitutionDoc
 import com.example.data.model.PenaltyAttemptDoc
 import com.example.data.model.TournamentMatchDoc
 import com.example.data.model.TournamentPlayerDoc
+import com.example.data.model.TournamentTeamDoc
 import com.example.domain.LiveMatchEngine
 import com.example.domain.MatchControlAction
+import com.example.ui.components.LineupBuilderDialog
+import com.example.ui.components.LineupSaveSubmission
+import com.example.ui.components.LiveSubstitutionDialog
+import com.example.ui.components.LiveSubstitutionSubmission
+import com.example.ui.components.NewPlayerFromLineupRequest
 import com.example.ui.theme.SgAccentBlue
 import com.example.ui.theme.SgBgSecondary
 import com.example.ui.theme.SgBorder
@@ -75,14 +87,39 @@ import com.example.ui.theme.SgWarningYellow
 fun AdminLiveControlSection(
     matches: List<TournamentMatchDoc>,
     selectedMatch: TournamentMatchDoc?,
+    teams: List<TournamentTeamDoc> = emptyList(),
+    players: List<TournamentPlayerDoc> = emptyList(),
     events: List<MatchEventDoc>,
+    lineups: List<MatchLineupDoc> = emptyList(),
+    lineupPlayers: List<LineupPlayerDoc> = emptyList(),
+    substitutions: List<MatchSubstitutionDoc> = emptyList(),
     isBusy: Boolean,
     onSelectMatch: (String) -> Unit,
     onAction: (MatchControlAction, String) -> Unit,
-    onSaveOfficials: (String, String, String, String, String, String, Int, String) -> Unit
+    onQuickGoal: (com.example.ui.components.QuickGoalSubmission) -> Unit = {},
+    onCorrectGoal: (MatchEventDoc, String, String, String, String, LiveEventType, Int, Int, String, String) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onReverseEvent: (MatchEventDoc, String) -> Unit = { _, _ -> },
+    onSetStoppage: (Int) -> Unit = {},
+    onCorrectKickoff: (Int, String) -> Unit = { _, _ -> },
+    onSaveOfficials: (String, String, String, String, String, String, Int, String) -> Unit,
+    onSaveLineup: (LineupSaveSubmission) -> Unit = {},
+    onAddNewPlayer: (NewPlayerFromLineupRequest, (TournamentPlayerDoc) -> Unit) -> Unit = { _, _ -> },
+    onExecuteSubstitution: (LiveSubstitutionSubmission) -> Unit = {},
+    onLiveFormationChange: (MatchLineupDoc, List<LineupPlayerDoc>, String, Int) -> Unit = { _, _, _, _ -> },
+    onLiveCaptainChange: (MatchLineupDoc, List<LineupPlayerDoc>, LineupPlayerDoc, Int) -> Unit = { _, _, _, _ -> }
 ) {
     var statusFilter by remember { mutableStateOf("ALL") }
     var editingOfficials by remember { mutableStateOf(false) }
+    var pendingConfirmAction by remember { mutableStateOf<MatchControlAction?>(null) }
+    var confirmReason by remember { mutableStateOf("") }
+    var showStoppageDialog by remember { mutableStateOf(false) }
+    var showKickoffDialog by remember { mutableStateOf(false) }
+    var quickGoalSide by remember { mutableStateOf<String?>(null) }
+    var correctingGoal by remember { mutableStateOf<MatchEventDoc?>(null) }
+    var reversingGoal by remember { mutableStateOf<MatchEventDoc?>(null) }
+    var reverseGoalReason by remember { mutableStateOf("VAR / Operator undo") }
+    var showLineupBuilder by remember { mutableStateOf(false) }
+    var showSubstitutionDialog by remember { mutableStateOf(false) }
 
     val filtered = remember(matches, statusFilter) {
         when (statusFilter) {
@@ -97,6 +134,191 @@ fun AdminLiveControlSection(
             onSaveOfficials(v, r, a1, a2, f4, comm, min, notes)
             editingOfficials = false
         }
+    }
+
+    if (quickGoalSide != null && selectedMatch != null) {
+        com.example.ui.components.QuickGoalEntryDialog(
+            match = selectedMatch,
+            teamSide = quickGoalSide!!,
+            players = players,
+            onDismiss = { quickGoalSide = null },
+            onConfirm = { sub ->
+                onQuickGoal(sub)
+                quickGoalSide = null
+            }
+        )
+    }
+
+    if (showLineupBuilder && selectedMatch != null) {
+        LineupBuilderDialog(
+            match = selectedMatch,
+            teams = teams,
+            tournamentPlayers = players,
+            matchLineups = lineups,
+            matchLineupPlayers = lineupPlayers,
+            matchSubstitutions = substitutions,
+            isBusy = isBusy,
+            onDismiss = { showLineupBuilder = false },
+            onSaveLineup = onSaveLineup,
+            onAddNewPlayer = onAddNewPlayer,
+            onLiveFormationChange = onLiveFormationChange,
+            onLiveCaptainChange = onLiveCaptainChange,
+            onExecuteSubstitution = onExecuteSubstitution
+        )
+    }
+
+    if (showSubstitutionDialog && selectedMatch != null) {
+        LiveSubstitutionDialog(
+            match = selectedMatch,
+            lineups = lineups,
+            lineupPlayers = lineupPlayers,
+            onDismiss = { showSubstitutionDialog = false },
+            onConfirm = { sub ->
+                onExecuteSubstitution(sub)
+                showSubstitutionDialog = false
+            }
+        )
+    }
+
+    if (correctingGoal != null && selectedMatch != null) {
+        com.example.ui.components.GoalCorrectionDialog(
+            event = correctingGoal!!,
+            match = selectedMatch,
+            players = players,
+            onDismiss = { correctingGoal = null },
+            onSave = { sId, sName, aId, aName, gType, min, ext, desc, reason ->
+                onCorrectGoal(correctingGoal!!, sId, sName, aId, aName, gType, min, ext, desc, reason)
+                correctingGoal = null
+            }
+        )
+    }
+
+    if (reversingGoal != null) {
+        AlertDialog(
+            onDismissRequest = { reversingGoal = null },
+            title = { Text("Undo / Reverse Goal?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This removes the goal from the official score and player stats while preserving the audit history.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value = reverseGoalReason, onValueChange = { reverseGoalReason = it }, label = { Text("Reason (required)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = reverseGoalReason.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = SgLiveRed, contentColor = Color.White),
+                    onClick = {
+                        onReverseEvent(reversingGoal!!, reverseGoalReason.trim())
+                        reversingGoal = null
+                    }
+                ) { Text("Reverse Goal") }
+            },
+            dismissButton = { TextButton(onClick = { reversingGoal = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (pendingConfirmAction != null && selectedMatch != null) {
+        val act = pendingConfirmAction!!
+        AlertDialog(
+            onDismissRequest = { pendingConfirmAction = null },
+            title = { Text("Confirm: ${act.label}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Apply '${act.label}' to ${selectedMatch.homeTeamName} vs ${selectedMatch.awayTeamName}? This action updates the server-synchronized clock for all viewers and is recorded in the audit log.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = confirmReason,
+                        onValueChange = { confirmReason = it },
+                        label = { Text("Reason / Note (optional)") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (act in listOf(MatchControlAction.ABANDON, MatchControlAction.CANCEL, MatchControlAction.POSTPONE)) SgLiveRed else SgPrimaryBlue,
+                        contentColor = if (act in listOf(MatchControlAction.ABANDON, MatchControlAction.CANCEL, MatchControlAction.POSTPONE)) Color.White else Color(0xFF001423)
+                    ),
+                    onClick = {
+                        onAction(act, confirmReason)
+                        confirmReason = ""
+                        pendingConfirmAction = null
+                    }
+                ) { Text("Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { pendingConfirmAction = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showStoppageDialog && selectedMatch != null) {
+        var minsText by remember(selectedMatch.id, selectedMatch.stoppageTime) {
+            mutableStateOf(selectedMatch.stoppageTime.coerceAtLeast(1L).toString())
+        }
+        AlertDialog(
+            onDismissRequest = { showStoppageDialog = false },
+            title = { Text("Configure Stoppage Time") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Clock keeps running through stoppage time until you end the period.", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1, 2, 3, 4, 5, 7, 10).forEach { preset ->
+                            FilterChip(
+                                selected = minsText == preset.toString(),
+                                onClick = { minsText = preset.toString() },
+                                label = { Text("+$preset'") }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = minsText,
+                        onValueChange = { minsText = it.filter(Char::isDigit) },
+                        label = { Text("Added minutes (0–30)") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSetStoppage((minsText.toIntOrNull() ?: 0).coerceIn(0, 30))
+                    showStoppageDialog = false
+                }) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { showStoppageDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showKickoffDialog && selectedMatch != null) {
+        var deltaText by remember { mutableStateOf("-1") }
+        var reasonText by remember { mutableStateOf("Delayed whistle sync") }
+        AlertDialog(
+            onDismissRequest = { showKickoffDialog = false },
+            title = { Text("Correct Kickoff Timestamp") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Shift official kickoff time by minutes (negative moves kickoff earlier, adding elapsed time; positive moves kickoff later).", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(-5, -2, -1, 1, 2, 5).forEach { d ->
+                            FilterChip(
+                                selected = deltaText == d.toString(),
+                                onClick = { deltaText = d.toString() },
+                                label = { Text("${if (d > 0) "+" else ""}${d}m") }
+                            )
+                        }
+                    }
+                    OutlinedTextField(value = reasonText, onValueChange = { reasonText = it }, label = { Text("Audit reason") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onCorrectKickoff(deltaText.toIntOrNull() ?: 0, reasonText)
+                    showKickoffDialog = false
+                }) { Text("Apply Correction") }
+            },
+            dismissButton = { TextButton(onClick = { showKickoffDialog = false }) { Text("Cancel") } }
+        )
     }
 
     LazyColumn(
@@ -132,23 +354,17 @@ fun AdminLiveControlSection(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered, key = { it.id }) { m ->
                         val isSelected = m.id == selectedMatch?.id
-                        val stColor = when (m.status) {
-                            "LIVE" -> SgLiveRed
-                            "FINISHED" -> SgSuccessGreen
-                            "POSTPONED", "CANCELLED", "ABANDONED" -> SgWarningYellow
-                            else -> SgPrimaryBlue
-                        }
+                        val mClock = com.example.ui.components.rememberMatchClockSnapshot(m)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (isSelected) SgAccentBlue.copy(alpha = 0.25f) else SgBgSecondary,
                             border = BorderStroke(1.dp, if (isSelected) SgPrimaryBlue else SgBorder),
                             modifier = Modifier.clickable { onSelectMatch(m.id) }
                         ) {
-                            Column(Modifier.padding(10.dp)) {
-                                AdminStatusPill(m.status, stColor)
-                                Spacer(Modifier.height(4.dp))
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                com.example.ui.components.LiveClockBadge(snapshot = mClock, compact = true)
                                 Text("${m.homeShort.ifBlank { "HOM" }} ${m.homeScore}-${m.awayScore} ${m.awayShort.ifBlank { "AWY" }}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgTextMain)
-                                Text("${m.minute}' · ${m.roundName}", style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
+                                Text("${mClock.periodLabel} · ${m.roundName}", style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
                             }
                         }
                     }
@@ -159,6 +375,7 @@ fun AdminLiveControlSection(
         // Active Match Console Scoreboard
         if (selectedMatch != null) {
             item {
+                val activeClock = com.example.ui.components.rememberMatchClockSnapshot(selectedMatch)
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = Color.Transparent,
@@ -171,17 +388,7 @@ fun AdminLiveControlSection(
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            AdminStatusPill(
-                                text = "${selectedMatch.status} · ${MatchPhase.fromRaw(selectedMatch.matchPhase).label}",
-                                color = if (selectedMatch.status == "LIVE") SgLiveRed else SgSecondaryBlue
-                            )
-                            Text(
-                                text = "${selectedMatch.minute}'${if (selectedMatch.stoppageTime > 0) "+${selectedMatch.stoppageTime}'" else ""}${if (selectedMatch.pausedFlag) " PAUSED" else ""}",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = SgWarningYellow
-                            )
-                        }
+                        com.example.ui.components.LiveScoreboardClockPanel(snapshot = activeClock)
                         Spacer(Modifier.height(14.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
@@ -205,34 +412,166 @@ fun AdminLiveControlSection(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Text("Stadium: ${selectedMatch.venue.ifBlank { "TBD" }} · Ref: ${selectedMatch.referee.ifBlank { "TBD" }} · Confirmed: ${if (selectedMatch.officialConfirmed) "YES" else "NO"}", style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
-                        TextButton(onClick = { editingOfficials = true }) { Text("Edit Minute / Venue / Officials") }
+                        val kickoffText = selectedMatch.kickoffAt?.toDate()?.let {
+                            java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(it)
+                        } ?: "Not started"
+                        Text("Kickoff: $kickoffText · Stadium: ${selectedMatch.venue.ifBlank { "TBD" }} · Ref: ${selectedMatch.referee.ifBlank { "TBD" }}", style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
+                        if (selectedMatch.status == "SCHEDULED" || selectedMatch.status == "POSTPONED") {
+                            Spacer(Modifier.height(10.dp))
+                            Button(
+                                onClick = { onAction(MatchControlAction.START_MATCH, "Kickoff started") },
+                                enabled = !isBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SgSuccessGreen,
+                                    contentColor = Color(0xFF001A0C)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("hero_start_match_button")
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "START MATCH · LIVE CLOCK",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black, letterSpacing = 0.6.sp)
+                                )
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { editingOfficials = true }) { Text("Venue / Officials") }
+                            TextButton(onClick = { showStoppageDialog = true }, enabled = selectedMatch.status == "LIVE") { Text("Stoppage Time") }
+                            TextButton(onClick = { showKickoffDialog = true }, enabled = selectedMatch.kickoffAt != null) { Text("Fix Kickoff") }
+                        }
                     }
                 }
             }
 
-            // State-Validated Control Buttons
+            // Lineup Builder & Live Substitution controls
             item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val hasLineups = lineups.isNotEmpty()
+                    OutlinedButton(
+                        onClick = { showLineupBuilder = true },
+                        enabled = !isBusy,
+                        border = BorderStroke(1.dp, SgPrimaryBlue.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SgPrimaryBlue),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("admin_create_lineup_button")
+                    ) {
+                        Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (hasLineups) "MANAGE LINEUP" else "CREATE LINEUP",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
+                    }
+                    if (selectedMatch.status == "LIVE") {
+                        Button(
+                            onClick = { showSubstitutionDialog = true },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SgAccentBlue,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_substitution_button")
+                        ) {
+                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "SUBSTITUTION",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Large Quick Goal Buttons when match is LIVE
+            if (selectedMatch.status == "LIVE") {
+                item {
+                    com.example.ui.components.QuickGoalButtonsRow(
+                        match = selectedMatch,
+                        enabled = !isBusy,
+                        onGoalHome = { quickGoalSide = "HOME" },
+                        onGoalAway = { quickGoalSide = "AWAY" }
+                    )
+                }
+            }
+
+            // State-Validated Control Buttons (with confirmations for major/destructive transitions)
+            item {
+                val confirmRequired = setOf(
+                    MatchControlAction.HALF_TIME,
+                    MatchControlAction.END_REGULAR_TIME,
+                    MatchControlAction.END_EXTRA_TIME,
+                    MatchControlAction.START_SHOOTOUT,
+                    MatchControlAction.CONFIRM_FULL_TIME,
+                    MatchControlAction.POSTPONE,
+                    MatchControlAction.ABANDON,
+                    MatchControlAction.CANCEL,
+                    MatchControlAction.REOPEN
+                )
                 AdminCard {
-                    Text("Match Phase Controls (State-Validated)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgPrimaryBlue)
+                    Text("Automatic Live Clock & Period Controls", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgPrimaryBlue)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Synced via atomic server transactions across all devices.", style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         MatchControlAction.entries.forEach { act ->
                             val isDanger = act in listOf(MatchControlAction.ABANDON, MatchControlAction.CANCEL, MatchControlAction.POSTPONE)
-                            val isHighlight = act in listOf(MatchControlAction.START_MATCH, MatchControlAction.CONFIRM_FULL_TIME)
+                            val isHighlight = act in listOf(MatchControlAction.START_MATCH, MatchControlAction.CONFIRM_FULL_TIME, MatchControlAction.RESUME_MATCH, MatchControlAction.START_SECOND_HALF)
+                            val isAllowed = LiveMatchEngine.isActionAllowed(selectedMatch, act)
+                            val clickAction = {
+                                if (act in confirmRequired) {
+                                    pendingConfirmAction = act
+                                } else {
+                                    onAction(act, "")
+                                }
+                            }
                             if (isHighlight) {
                                 Button(
-                                    onClick = { onAction(act, "") },
-                                    enabled = !isBusy,
-                                    colors = ButtonDefaults.buttonColors(containerColor = if (act == MatchControlAction.START_MATCH) SgSuccessGreen else SgPrimaryBlue, contentColor = Color(0xFF001423)),
+                                    onClick = clickAction,
+                                    enabled = !isBusy && isAllowed,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = when (act) {
+                                            MatchControlAction.START_MATCH, MatchControlAction.RESUME_MATCH, MatchControlAction.START_SECOND_HALF -> SgSuccessGreen
+                                            else -> SgPrimaryBlue
+                                        },
+                                        contentColor = Color(0xFF001423)
+                                    ),
                                     modifier = Modifier.testTag("ctrl_${act.name.lowercase()}")
                                 ) { Text(act.label, style = MaterialTheme.typography.labelMedium) }
                             } else {
                                 OutlinedButton(
-                                    onClick = { onAction(act, "") },
-                                    enabled = !isBusy,
-                                    border = BorderStroke(1.dp, if (isDanger) SgLiveRed.copy(alpha = 0.6f) else SgBorder),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = if (isDanger) SgLiveRed else SgTextMain)
+                                    onClick = clickAction,
+                                    enabled = !isBusy && isAllowed,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        when {
+                                            !isAllowed -> SgBorder.copy(alpha = 0.35f)
+                                            isDanger -> SgLiveRed.copy(alpha = 0.6f)
+                                            else -> SgBorder
+                                        }
+                                    ),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = if (isDanger) SgLiveRed else SgTextMain,
+                                        disabledContentColor = SgTextSecondary.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier.testTag("ctrl_${act.name.lowercase()}")
                                 ) { Text(act.label, style = MaterialTheme.typography.labelSmall) }
                             }
                         }
@@ -240,20 +579,41 @@ fun AdminLiveControlSection(
                 }
             }
 
-            // Recent Match Timeline Preview
+            // Recent Match Timeline Preview with inline Edit / Undo for goals
             item {
                 AdminCard {
-                    Text("Confirmed Match Timeline (${events.count { it.verificationStatus != "REVERSED" }} active)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgTextMain)
+                    Text("Recent Match Events (${events.count { it.verificationStatus != "REVERSED" }} active)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgTextMain)
                     Spacer(Modifier.height(6.dp))
                     if (events.isEmpty()) {
-                        Text("No events logged for this match yet. Use Goals & Events to register live incidents.", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
+                        Text("No events logged for this match yet. Tap + GOAL above to score immediately.", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
                     } else {
-                        events.takeLast(8).reversed().forEach { ev ->
+                        events.takeLast(10).reversed().forEach { ev ->
                             val type = LiveEventType.fromRaw(ev.eventType)
-                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${ev.minute}'${if (ev.extraMinute > 0) "+${ev.extraMinute}" else ""} ${type.label} · ${ev.playerName.ifBlank { ev.description }}", style = MaterialTheme.typography.bodySmall, color = if (ev.verificationStatus == "REVERSED") SgTextSecondary else SgTextMain)
-                                AdminStatusPill(ev.verificationStatus, if (ev.verificationStatus == "REVERSED") SgLiveRed else SgSuccessGreen)
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "${ev.minute}'${if (ev.extraMinute > 0) "+${ev.extraMinute}" else ""} ${type.label} · ${ev.playerName.ifBlank { ev.description }}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (type.isGoal) FontWeight.SemiBold else FontWeight.Normal),
+                                        color = if (ev.verificationStatus == "REVERSED") SgTextSecondary else SgTextMain
+                                    )
+                                    if (ev.correctionReason.isNotBlank()) {
+                                        Text("Edited: ${ev.correctionReason}", style = MaterialTheme.typography.labelSmall, color = SgWarningYellow)
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (ev.verificationStatus != "REVERSED" && type.isGoal) {
+                                        TextButton(onClick = { correctingGoal = ev }) { Text("Edit") }
+                                        TextButton(onClick = { reversingGoal = ev }) { Text("Undo", color = SgLiveRed) }
+                                    } else {
+                                        AdminStatusPill(ev.verificationStatus, if (ev.verificationStatus == "REVERSED") SgLiveRed else SgSuccessGreen)
+                                    }
+                                }
                             }
+                            HorizontalDivider(color = SgBorder)
                         }
                     }
                 }
@@ -304,17 +664,62 @@ fun AdminGoalsEventsSection(
     players: List<TournamentPlayerDoc>,
     events: List<MatchEventDoc>,
     onRecordEvent: (String, String, String, String, String, String, String, LiveEventType, Int, Int, String) -> Unit,
-    onReverseEvent: (MatchEventDoc, String) -> Unit
+    onReverseEvent: (MatchEventDoc, String) -> Unit,
+    onEditEventTime: (MatchEventDoc, Int, Int, String) -> Unit = { _, _, _, _ -> },
+    onCorrectGoal: (MatchEventDoc, String, String, String, String, LiveEventType, Int, Int, String, String) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> }
 ) {
+    val liveClock = match?.let { com.example.ui.components.rememberMatchClockSnapshot(it) }
     var teamSide by remember { mutableStateOf("HOME") }
     var selectedType by remember { mutableStateOf(LiveEventType.GOAL) }
     var playerName by remember { mutableStateOf("") }
     var assistName by remember { mutableStateOf("") }
-    var minuteText by remember(match?.minute) { mutableStateOf((match?.minute ?: 1L).toString()) }
-    var extraText by remember { mutableStateOf("0") }
+    var minuteText by remember(match?.id) { mutableStateOf((liveClock?.minuteForEvent ?: 1).toString()) }
+    var extraText by remember(match?.id) { mutableStateOf((liveClock?.extraMinuteForEvent ?: 0).toString()) }
     var desc by remember { mutableStateOf("") }
     var reversingEvent by remember { mutableStateOf<MatchEventDoc?>(null) }
     var reverseReason by remember { mutableStateOf("VAR / Admin correction") }
+    var editingTimeEvent by remember { mutableStateOf<MatchEventDoc?>(null) }
+    var correctingGoalEvent by remember { mutableStateOf<MatchEventDoc?>(null) }
+
+    if (correctingGoalEvent != null && match != null) {
+        com.example.ui.components.GoalCorrectionDialog(
+            event = correctingGoalEvent!!,
+            match = match,
+            players = players,
+            onDismiss = { correctingGoalEvent = null },
+            onSave = { sId, sName, aId, aName, gType, min, ext, d, reason ->
+                onCorrectGoal(correctingGoalEvent!!, sId, sName, aId, aName, gType, min, ext, d, reason)
+                correctingGoalEvent = null
+            }
+        )
+    }
+
+    if (editingTimeEvent != null) {
+        val ev = editingTimeEvent!!
+        var editMin by remember(ev.id) { mutableStateOf(ev.minute.toString()) }
+        var editExtra by remember(ev.id) { mutableStateOf(ev.extraMinute.toString()) }
+        var editReason by remember(ev.id) { mutableStateOf("Official timestamp correction") }
+        AlertDialog(
+            onDismissRequest = { editingTimeEvent = null },
+            title = { Text("Edit Event Timestamp") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = editMin, onValueChange = { editMin = it.filter(Char::isDigit) }, label = { Text("Min") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = editExtra, onValueChange = { editExtra = it.filter(Char::isDigit) }, label = { Text("+Extra") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(value = editReason, onValueChange = { editReason = it }, label = { Text("Audit Reason") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onEditEventTime(ev, editMin.toIntOrNull() ?: ev.minute.toInt(), editExtra.toIntOrNull() ?: 0, editReason)
+                    editingTimeEvent = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editingTimeEvent = null }) { Text("Cancel") } }
+        )
+    }
 
     if (reversingEvent != null) {
         AlertDialog(
@@ -380,9 +785,22 @@ fun AdminGoalsEventsSection(
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (liveClock != null) {
+                    Spacer(Modifier.height(6.dp))
+                    com.example.ui.components.LiveScoreboardClockPanel(snapshot = liveClock)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(value = minuteText, onValueChange = { minuteText = it.filter(Char::isDigit) }, label = { Text("Min") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = extraText, onValueChange = { extraText = it.filter(Char::isDigit) }, label = { Text("+Extra") }, singleLine = true, modifier = Modifier.weight(1f))
+                    if (liveClock != null) {
+                        OutlinedButton(
+                            onClick = {
+                                minuteText = liveClock.minuteForEvent.toString()
+                                extraText = liveClock.extraMinuteForEvent.toString()
+                            }
+                        ) { Text("Live (${liveClock.shortMinuteLabel})", maxLines = 1) }
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(value = playerName, onValueChange = { playerName = it }, label = { Text("Player / Scorer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -423,11 +841,18 @@ fun AdminGoalsEventsSection(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         AdminStatusPill(ev.verificationStatus, if (ev.verificationStatus == "REVERSED") SgLiveRed else SgSuccessGreen)
-                        if (ev.verificationStatus != "REVERSED" && (type.isGoal || type.isCard)) {
-                            TextButton(onClick = { reversingEvent = ev }) {
-                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Reverse")
+                        Row {
+                            if (ev.verificationStatus != "REVERSED" && type.isGoal) {
+                                TextButton(onClick = { correctingGoalEvent = ev }) { Text("Edit Goal") }
+                            } else {
+                                TextButton(onClick = { editingTimeEvent = ev }) { Text("Edit Time") }
+                            }
+                            if (ev.verificationStatus != "REVERSED" && (type.isGoal || type.isCard)) {
+                                TextButton(onClick = { reversingEvent = ev }) {
+                                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Reverse")
+                                }
                             }
                         }
                     }
@@ -449,7 +874,8 @@ fun AdminPenaltiesSection(
     var outcome by remember { mutableStateOf("SCORED") }
     var shooter by remember { mutableStateOf("") }
     var keeper by remember { mutableStateOf("") }
-    var minuteText by remember { mutableStateOf("120") }
+    val penClock = match?.let { com.example.ui.components.rememberMatchClockSnapshot(it) }
+    var minuteText by remember(match?.id) { mutableStateOf((penClock?.minuteForEvent ?: 120).toString()) }
     var notes by remember { mutableStateOf("") }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {

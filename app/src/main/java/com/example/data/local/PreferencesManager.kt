@@ -22,7 +22,9 @@ data class LocalAppPreferences(
     val notifyNews: Boolean = false,
     val reminderMatchIds: Set<String> = emptySet(),
     val favoriteTeamIds: Set<String> = setOf("rm", "mci"),
-    val favoriteLeagueIds: Set<String> = setOf("ucl", "pl", "laliga")
+    val favoriteLeagueIds: Set<String> = setOf("ucl", "pl", "laliga"),
+    val rememberMe: Boolean = false,
+    val rememberedEmail: String = ""
 )
 
 class PreferencesManager(private val context: Context) {
@@ -36,6 +38,8 @@ class PreferencesManager(private val context: Context) {
         val REMINDER_MATCHES = stringSetPreferencesKey("reminder_match_ids")
         val FAVORITE_TEAMS = stringSetPreferencesKey("favorite_team_ids")
         val FAVORITE_LEAGUES = stringSetPreferencesKey("favorite_league_ids")
+        val REMEMBER_ME = booleanPreferencesKey("remember_me")
+        val REMEMBERED_EMAIL = stringPreferencesKey("remembered_email")
     }
 
     val preferencesFlow: Flow<LocalAppPreferences> = context.sgPrefsDataStore.data.map { prefs ->
@@ -48,7 +52,9 @@ class PreferencesManager(private val context: Context) {
             notifyNews = prefs[Keys.NOTIFY_NEWS] ?: false,
             reminderMatchIds = prefs[Keys.REMINDER_MATCHES] ?: emptySet(),
             favoriteTeamIds = prefs[Keys.FAVORITE_TEAMS] ?: setOf("rm", "mci"),
-            favoriteLeagueIds = prefs[Keys.FAVORITE_LEAGUES] ?: setOf("ucl", "pl", "laliga")
+            favoriteLeagueIds = prefs[Keys.FAVORITE_LEAGUES] ?: setOf("ucl", "pl", "laliga"),
+            rememberMe = prefs[Keys.REMEMBER_ME] ?: false,
+            rememberedEmail = prefs[Keys.REMEMBERED_EMAIL] ?: ""
         )
     }
 
@@ -102,5 +108,16 @@ class PreferencesManager(private val context: Context) {
             result = current
         }
         return result
+    }
+
+    /**
+     * Persists ONLY the user's email address when "Remember me" is enabled.
+     * Passwords are never stored locally or in Firestore.
+     */
+    suspend fun setRememberMeEmail(remember: Boolean, email: String) {
+        context.sgPrefsDataStore.edit { prefs ->
+            prefs[Keys.REMEMBER_ME] = remember
+            prefs[Keys.REMEMBERED_EMAIL] = if (remember) email.trim().take(160) else ""
+        }
     }
 }

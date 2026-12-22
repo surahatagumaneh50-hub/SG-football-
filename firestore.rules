@@ -91,9 +91,15 @@ service cloud.firestore {
     // --- Validation Blueprints ---
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isOptString(data, 'fullName', 80) &&
              isOptString(data, 'email', 160) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isOptString(data, 'profilePhoto', 500) &&
              isOptString(data, 'photoUrl', 500) &&
+             (!('authenticationProvider' in data) || data.authenticationProvider in ['GOOGLE', 'EMAIL_PASSWORD']) &&
+             isOptBool(data, 'emailVerified') &&
+             (!('accountType' in data) || data.accountType in ['NORMAL USER', 'CREATOR', 'ORGANIZATION_OWNER', 'ADMIN']) &&
+             (!('accountStatus' in data) || data.accountStatus in ['ACTIVE', 'SUSPENDED']) &&
              (!('status' in data) || data.status in ['ACTIVE', 'SUSPENDED']) &&
              data.language in ['en', 'es', 'fr', 'ar', 'pt'] &&
              data.themeMode in ['DARK', 'LIGHT'] &&
@@ -106,6 +112,7 @@ service cloud.firestore {
              isOptBool(data, 'notifyCards') &&
              isOptBool(data, 'notifyNews') &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('lastLoginAt' in data) || (data.lastLoginAt is timestamp && data.lastLoginAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -256,6 +263,9 @@ service cloud.firestore {
              (!('matchPhase' in data) || data.matchPhase in ['NOT_STARTED', 'FIRST_HALF', 'HALF_TIME', 'SECOND_HALF', 'EXTRA_TIME_1', 'EXTRA_TIME_HT', 'EXTRA_TIME_2', 'PENALTY_SHOOTOUT', 'FULL_TIME', 'POSTPONED', 'ABANDONED', 'CANCELLED']) &&
              (!('minute' in data) || (data.minute is int && data.minute >= 0 && data.minute <= 150)) &&
              (!('stoppageTime' in data) || (data.stoppageTime is int && data.stoppageTime >= 0 && data.stoppageTime <= 30)) &&
+             (!('stoppageTimeSeconds' in data) || (data.stoppageTimeSeconds is int && data.stoppageTimeSeconds >= 0 && data.stoppageTimeSeconds <= 3600)) &&
+             (!('accumulatedElapsedSeconds' in data) || (data.accumulatedElapsedSeconds is int && data.accumulatedElapsedSeconds >= 0 && data.accumulatedElapsedSeconds <= 86400)) &&
+             (!('regulationDurationMinutes' in data) || (data.regulationDurationMinutes is int && data.regulationDurationMinutes >= 20 && data.regulationDurationMinutes <= 180)) &&
              (!('pausedFlag' in data) || data.pausedFlag is bool) &&
              (!('officialConfirmed' in data) || data.officialConfirmed is bool) &&
              (!('shootoutHomeScore' in data) || (data.shootoutHomeScore is int && data.shootoutHomeScore >= 0 && data.shootoutHomeScore <= 50)) &&
@@ -278,6 +288,9 @@ service cloud.firestore {
              (!('awayScore' in data) || (data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 50)) &&
              (!('minute' in data) || (data.minute is int && data.minute >= 0 && data.minute <= 150)) &&
              (!('stoppageTime' in data) || (data.stoppageTime is int && data.stoppageTime >= 0 && data.stoppageTime <= 30)) &&
+             (!('stoppageTimeSeconds' in data) || (data.stoppageTimeSeconds is int && data.stoppageTimeSeconds >= 0 && data.stoppageTimeSeconds <= 3600)) &&
+             (!('accumulatedElapsedSeconds' in data) || (data.accumulatedElapsedSeconds is int && data.accumulatedElapsedSeconds >= 0 && data.accumulatedElapsedSeconds <= 86400)) &&
+             (!('regulationDurationMinutes' in data) || (data.regulationDurationMinutes is int && data.regulationDurationMinutes >= 20 && data.regulationDurationMinutes <= 180)) &&
              (!('shootoutHomeScore' in data) || (data.shootoutHomeScore is int && data.shootoutHomeScore >= 0 && data.shootoutHomeScore <= 50)) &&
              (!('shootoutAwayScore' in data) || (data.shootoutAwayScore is int && data.shootoutAwayScore >= 0 && data.shootoutAwayScore <= 50)) &&
              (!('pausedFlag' in data) || data.pausedFlag is bool) &&
@@ -293,8 +306,11 @@ service cloud.firestore {
                'homeScore', 'awayScore', 'halfTimeScore', 'roundName', 'roundOrder', 'matchday',
                'groupName', 'bracketSlot', 'nextMatchId', 'kickoffDate', 'kickoffTime',
                'venue', 'referee', 'assistantReferee1', 'assistantReferee2', 'fourthOfficial',
-               'matchCommissioner', 'matchOperatorId', 'status', 'matchPhase', 'minute',
-               'stoppageTime', 'pausedFlag', 'officialConfirmed', 'shootoutHomeScore',
+               'matchCommissioner', 'matchOperatorId', 'status', 'matchStatus', 'matchPhase',
+               'currentPeriod', 'minute', 'stoppageTime', 'stoppageTimeSeconds',
+               'accumulatedElapsedSeconds', 'regulationDurationMinutes',
+               'kickoffAt', 'periodStartedAt', 'pausedAt', 'lastClockUpdateAt',
+               'pausedFlag', 'officialConfirmed', 'shootoutHomeScore',
                'shootoutAwayScore', 'shootoutStatus', 'shootoutWinner',
                'tournamentId', 'homeGlobalTeamId', 'awayGlobalTeamId',
                'notes', 'visibility', 'memberUids', 'updatedAt'
@@ -306,6 +322,7 @@ service cloud.firestore {
              isMemberList(data.memberUids) &&
              data.visibility in ['PUBLIC', 'PRIVATE'] &&
              data.matchId is string && data.matchId.size() >= 1 && data.matchId.size() <= 128 &&
+             isOptString(data, 'tournamentId', 128) &&
              isOptString(data, 'teamId', 128) &&
              isOptString(data, 'teamName', 80) &&
              data.teamSide in ['HOME', 'AWAY', 'OFFICIAL'] &&
@@ -314,16 +331,25 @@ service cloud.firestore {
              isOptString(data, 'assistPlayerId', 128) &&
              isOptString(data, 'assistPlayerName', 80) &&
              data.eventType in [
-               'GOAL', 'PENALTY_GOAL', 'OWN_GOAL', 'FREE_KICK_GOAL', 'HEADER_GOAL', 'EXTRA_TIME_GOAL', 'SHOOTOUT_GOAL',
+               'GOAL', 'PENALTY_GOAL', 'OWN_GOAL', 'FREE_KICK_GOAL', 'HEADER_GOAL',
+               'COUNTER_ATTACK_GOAL', 'OTHER_GOAL', 'EXTRA_TIME_GOAL', 'SHOOTOUT_GOAL',
                'PENALTY_AWARDED', 'PENALTY_MISSED', 'PENALTY_SAVED', 'PENALTY_RETAKEN', 'PENALTY_CANCELLED',
                'YELLOW_CARD', 'SECOND_YELLOW', 'RED_CARD', 'SUBSTITUTION', 'INJURY', 'VAR_DECISION',
-               'OFFSIDE', 'CORNER', 'FREE_KICK', 'KICKOFF', 'HALF_TIME', 'FULL_TIME'
+               'OFFSIDE', 'CORNER', 'FREE_KICK', 'KICKOFF', 'HALF_TIME', 'FULL_TIME',
+               'CLOCK_PAUSED', 'CLOCK_RESUMED', 'STOPPAGE_ADDED',
+               'FORMATION_CHANGE', 'CAPTAIN_CHANGE'
              ] &&
              data.minute is int && data.minute >= 0 && data.minute <= 150 &&
              isOptInt(data, 'extraMinute', 0, 30) &&
+             isOptString(data, 'period', 40) &&
              isOptString(data, 'description', 400) &&
+             isOptString(data, 'mediaUrl', 500) &&
+             isOptString(data, 'mediaType', 20) &&
+             isOptBool(data, 'isPenaltyInPlay') &&
              data.verificationStatus in ['CONFIRMED', 'PENDING', 'REVERSED', 'CANCELLED'] &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isOptString(data, 'correctedBy', 128) &&
+             isOptString(data, 'correctionReason', 240) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -462,6 +488,77 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow delete: if isSignedIn() && isValidId(playerId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Team-Player Links (Connects global teams and global players without duplicates) ---
+    match /teamPlayers/{linkId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(linkId) &&
+                               (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                               incoming().teamId is string && incoming().teamId.size() >= 1 && incoming().teamId.size() <= 128 &&
+                               incoming().playerId is string && incoming().playerId.size() >= 1 && incoming().playerId.size() <= 128 &&
+                               isOptString(incoming(), 'playerName', 80) &&
+                               isOptInt(incoming(), 'shirtNumber', 0, 99) &&
+                               isOptString(incoming(), 'position', 16) &&
+                               isOptBool(incoming(), 'active') &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(linkId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Match Lineups (Per-match, per-team formation, captaincy, sub rules, publish state) ---
+    match /matchLineups/{lineupId} {
+      allow get: if isSignedIn() && isValidId(lineupId) && (canReadSharedDoc(existing()) || isAdmin());
+      allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+      allow create, update: if isSignedIn() && isValidId(lineupId) &&
+                               canManageSharedDoc(incoming()) &&
+                               (resource == null || canManageSharedDoc(existing())) &&
+                               incoming().tournamentId is string && incoming().tournamentId.size() >= 1 && incoming().tournamentId.size() <= 128 &&
+                               incoming().matchId is string && incoming().matchId.size() >= 1 && incoming().matchId.size() <= 128 &&
+                               incoming().teamSide in ['HOME', 'AWAY'] &&
+                               incoming().status in ['DRAFT', 'CONFIRMED', 'PUBLISHED'] &&
+                               isOptString(incoming(), 'formation', 24) &&
+                               isOptInt(incoming(), 'maxSubstitutions', 1, 15) &&
+                               isOptInt(incoming(), 'substitutionsUsed', 0, 20) &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(lineupId) && canManageSharedDoc(existing());
+    }
+
+    // --- Lineup Players (Match-specific starting XI & substitutes, isolated from other tournaments) ---
+    match /lineupPlayers/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (canReadSharedDoc(existing()) || isAdmin());
+      allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+      allow create, update: if isSignedIn() && isValidId(docId) &&
+                               canManageSharedDoc(incoming()) &&
+                               (resource == null || canManageSharedDoc(existing())) &&
+                               incoming().lineupId is string && incoming().lineupId.size() >= 1 && incoming().lineupId.size() <= 128 &&
+                               incoming().playerId is string && incoming().playerId.size() >= 1 && incoming().playerId.size() <= 128 &&
+                               incoming().teamSide in ['HOME', 'AWAY'] &&
+                               incoming().role in ['STARTING_XI', 'SUBSTITUTE'] &&
+                               isOptInt(incoming(), 'shirtNumber', 0, 99) &&
+                               isOptNumber(incoming(), 'pitchX', 0, 1) &&
+                               isOptNumber(incoming(), 'pitchY', 0, 1) &&
+                               isOptBool(incoming(), 'isCaptain') &&
+                               isOptBool(incoming(), 'isViceCaptain') &&
+                               isOptBool(incoming(), 'isOnPitch') &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(docId) && canManageSharedDoc(existing());
+    }
+
+    // --- Match Substitutions (Append-only immutable audit history of live substitutions) ---
+    match /matchSubstitutions/{subId} {
+      allow get: if isSignedIn() && isValidId(subId) && (canReadSharedDoc(existing()) || isAdmin());
+      allow list: if isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin());
+      allow create: if isSignedIn() && isValidId(subId) &&
+                       canManageSharedDoc(incoming()) &&
+                       incoming().tournamentId is string && incoming().tournamentId.size() >= 1 && incoming().tournamentId.size() <= 128 &&
+                       incoming().matchId is string && incoming().matchId.size() >= 1 && incoming().matchId.size() <= 128 &&
+                       incoming().teamSide in ['HOME', 'AWAY'] &&
+                       incoming().minute is int && incoming().minute >= 0 && incoming().minute <= 150 &&
+                       incoming().reason in ['TACTICAL', 'INJURY', 'HALF_TIME', 'EXTRA_TIME', 'DISCIPLINE', 'OTHER'] &&
+                       isOptBool(incoming(), 'isException') &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(subId) && (canManageSharedDoc(existing()) && isAdmin());
     }
 
     // --- Creator Profiles (One per authenticated user; upgrades existing account) ---
@@ -853,24 +950,33 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == request.auth.uid &&
                        (!('status' in incoming()) || incoming().status == 'ACTIVE') &&
+                       (!('accountStatus' in incoming()) || incoming().accountStatus == 'ACTIVE') &&
+                       (!('accountType' in incoming()) || incoming().accountType == 'NORMAL USER') &&
                        incoming().keys().hasAll(['userId', 'displayName', 'language', 'themeMode', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
-                         'userId', 'email', 'displayName', 'photoUrl', 'status', 'language', 'themeMode',
+                         'userId', 'fullName', 'email', 'displayName', 'profilePhoto', 'photoUrl',
+                         'authenticationProvider', 'emailVerified', 'accountType', 'accountStatus',
+                         'status', 'language', 'themeMode',
                          'favoriteTeams', 'favoriteLeagues', 'favoritePlayers', 'reminderMatchIds',
                          'notifyGoals', 'notifyKickoff', 'notifyCards', 'notifyNews',
-                         'createdAt', 'updatedAt'
+                         'createdAt', 'lastLoginAt', 'updatedAt'
                        ]);
       allow update: if isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
-                         (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'email', 'displayName', 'photoUrl', 'language', 'themeMode',
+                         (isOwner(userId) &&
+                          (!('accountType' in incoming()) || incoming().accountType in ['NORMAL USER', 'CREATOR', 'ORGANIZATION_OWNER']) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                           'fullName', 'email', 'displayName', 'profilePhoto', 'photoUrl',
+                           'authenticationProvider', 'emailVerified', 'accountType',
+                           'language', 'themeMode',
                            'favoriteTeams', 'favoriteLeagues', 'favoritePlayers', 'reminderMatchIds',
-                           'notifyGoals', 'notifyKickoff', 'notifyCards', 'notifyNews', 'updatedAt'
+                           'notifyGoals', 'notifyKickoff', 'notifyCards', 'notifyNews',
+                           'lastLoginAt', 'updatedAt'
                          ])) ||
                          (isPlatformSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'displayName', 'status', 'updatedAt'
+                           'fullName', 'displayName', 'status', 'accountStatus', 'accountType', 'updatedAt'
                          ]))
                        );
       allow delete: if isOwner(userId) && isValidId(userId);
@@ -1001,9 +1107,10 @@ service cloud.firestore {
                            incoming().ownerId == existing().ownerId &&
                            incoming().createdAt == existing().createdAt &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'teamId', 'teamName', 'teamSide', 'playerId', 'playerName',
+                             'tournamentId', 'teamId', 'teamName', 'teamSide', 'playerId', 'playerName',
                              'assistPlayerId', 'assistPlayerName', 'eventType', 'minute', 'extraMinute',
-                             'description', 'verificationStatus', 'updatedAt'
+                             'period', 'mediaUrl', 'mediaType', 'isPenaltyInPlay',
+                             'description', 'verificationStatus', 'correctedBy', 'correctionReason', 'updatedAt'
                            ]);
           allow delete: if isSignedIn() && isValidId(eventId) && canManageSharedDoc(existing());
         }

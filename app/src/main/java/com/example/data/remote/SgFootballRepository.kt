@@ -72,20 +72,34 @@ class SgFootballRepository(
         )
     }
 
-    suspend fun ensureUserProfile(displayName: String, photoUrl: String): Result<Unit> {
+    suspend fun ensureUserProfile(
+        displayName: String,
+        photoUrl: String,
+        authProvider: String = "GOOGLE",
+        emailVerified: Boolean = false
+    ): Result<Unit> {
         val path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid)
             val snap = ref.get().await()
+            val safeName = displayName.trim().ifBlank { "SG Manager" }.take(80)
+            val safeEmail = auth.currentUser?.email?.trim()?.take(160) ?: ""
+            val safePhoto = photoUrl.trim().take(500)
+            val safeProvider = if (authProvider == "EMAIL_PASSWORD") "EMAIL_PASSWORD" else "GOOGLE"
+
             if (!snap.exists()) {
-                val safeName = displayName.trim().ifBlank { "SG Manager" }.take(80)
-                val safeEmail = auth.currentUser?.email?.trim()?.take(160) ?: ""
                 val payload = mapOf(
                     "userId" to uid,
+                    "fullName" to safeName,
                     "email" to safeEmail,
                     "displayName" to safeName,
-                    "photoUrl" to photoUrl.take(500),
+                    "profilePhoto" to safePhoto,
+                    "photoUrl" to safePhoto,
+                    "authenticationProvider" to safeProvider,
+                    "emailVerified" to emailVerified,
+                    "accountType" to "NORMAL USER",
+                    "accountStatus" to "ACTIVE",
                     "status" to "ACTIVE",
                     "language" to "en",
                     "themeMode" to "DARK",
@@ -98,9 +112,28 @@ class SgFootballRepository(
                     "notifyCards" to true,
                     "notifyNews" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
+                    "lastLoginAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 ref.set(payload).await()
+            } else {
+                // Never create duplicate accounts or overwrite existing accountType/status/createdAt
+                val existingFull = snap.getString("fullName").orEmpty()
+                val existingDisplay = snap.getString("displayName").orEmpty()
+                val existingPhoto = snap.getString("profilePhoto").orEmpty()
+                val existingPhotoUrl = snap.getString("photoUrl").orEmpty()
+                val updates = mutableMapOf<String, Any>(
+                    "email" to safeEmail,
+                    "authenticationProvider" to safeProvider,
+                    "emailVerified" to emailVerified,
+                    "lastLoginAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (existingFull.isBlank() && safeName.isNotBlank()) updates["fullName"] = safeName
+                if (existingDisplay.isBlank() && safeName.isNotBlank()) updates["displayName"] = safeName
+                if (existingPhoto.isBlank() && safePhoto.isNotBlank()) updates["profilePhoto"] = safePhoto
+                if (existingPhotoUrl.isBlank() && safePhoto.isNotBlank()) updates["photoUrl"] = safePhoto
+                ref.update(updates).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

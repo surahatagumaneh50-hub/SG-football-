@@ -58,13 +58,17 @@ import com.example.data.model.UiState
 import com.example.data.remote.AdminRepository
 import com.example.data.remote.ConnectedRegistryRepository
 import com.example.data.remote.CreatorOrgRepository
+import com.example.data.remote.LineupRepository
 import com.example.data.remote.SgFootballRepository
+import com.example.data.remote.isEmailVerificationRequired
+import com.example.data.remote.resolveAuthProvider
 import com.example.data.remote.signOutUser
 import com.example.ui.components.SgBottomNavBar
 import com.example.ui.components.SgBrandHeader
 import com.example.ui.components.SgQuickNavStrip
 import com.example.ui.components.SgSideNavRail
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.AuthViewMode
 import com.example.ui.screens.CreateTournamentScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTvScreen
@@ -117,6 +121,7 @@ fun SgFootballAppRoot() {
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var guestMode by remember { mutableStateOf(false) }
+    val rootScope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -127,16 +132,26 @@ fun SgFootballAppRoot() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
+    val needsEmailVerification = isEmailVerificationRequired(currentUser)
+
     CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
         SgFootballTheme(darkTheme = localPrefs.darkTheme) {
-            if (currentUser == null && !guestMode) {
+            if ((currentUser == null && !guestMode) || needsEmailVerification) {
                 AuthScreen(
                     strings = strings,
+                    localPrefs = localPrefs,
+                    initialMode = if (needsEmailVerification) AuthViewMode.VERIFY_EMAIL else AuthViewMode.LOGIN,
+                    pendingVerificationEmail = currentUser?.email.orEmpty(),
+                    onSaveRememberMe = { rem, em ->
+                        rootScope.launch { prefsManager.setRememberMeEmail(rem, em) }
+                    },
                     onAuthSuccess = { currentUser = Firebase.auth.currentUser },
                     onContinueGuest = { guestMode = true }
                 )
             } else {
                 val uid = currentUser?.uid
+                val provider = resolveAuthProvider(currentUser)
+                val isVerified = currentUser?.isEmailVerified ?: false
                 val sessionKey = uid ?: "guest_demo_session"
                 key(sessionKey) {
                     val vm: SgFootballViewModel = viewModel(
@@ -150,13 +165,19 @@ fun SgFootballAppRoot() {
                                 } else null
                                 val repo = db?.let { SgFootballRepository(it) }
                                 val connRepo = db?.let { ConnectedRegistryRepository(it) }
+                                val admRepo = db?.let { AdminRepository(it) }
+                                val lRepo = db?.let { LineupRepository(it) }
                                 SgFootballViewModel(
                                     repository = repo,
                                     preferencesManager = PreferencesManager(app.applicationContext),
                                     currentUserId = uid,
                                     userDisplayName = currentUser?.displayName ?: "",
                                     userPhotoUrl = currentUser?.photoUrl?.toString() ?: "",
-                                    connectedRepository = connRepo
+                                    authProvider = provider,
+                                    emailVerified = isVerified,
+                                    connectedRepository = connRepo,
+                                    adminRepository = admRepo,
+                                    lineupRepository = lRepo
                                 )
                             }
                         }
@@ -424,11 +445,75 @@ private fun SgFootballMainShell(
                                     onWatchLive = { m -> if (m.streamUrl.isNotBlank()) openUrl(m.streamUrl) else currentRoute = "live_tv" }
                                 )
                                 "match_detail" -> {
-                                    val match = originalMatches.firstOrNull { it.id == selectedMatchId } ?: originalMatches.firstOrNull()
-                                    if (match != null) {
+                                    val baseMatch = originalMatches.firstOrNull { it.id == selectedMatchId } ?: originalMatches.firstOrNull()
+                                    if (baseMatch != null) {
+                                        val parts = baseMatch.id.split(":")
+                                        val tId = parts.getOrNull(0).orEmpty()
+                                        val mId = parts.getOrNull(1).orEmpty()
+                                        val liveEvDocs by remember(tId, mId) {
+                                            viewModel.observeMatchEvents(tId, mId)
+                                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                        val publishedLineups by remember(tId, mId) {
+                                            viewModel.observeMatchLineups(tId, mId)
+                                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                        val publishedLineupPlayers by remember(tId, mId) {
+                                            viewModel.observeMatchLineupPlayers(tId, mId)
+                                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                        val matchSubstitutions by remember(tId, mId) {
+                                            viewModel.observeMatchSubstitutions(tId, mId)
+                                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                        val activeEvDocs = remember(liveEvDocs) {
+                                            liveEvDocs.filter { it.verificationStatus != "REVERSED" }
+                                        }
+                                        val mappedEvents = remember(activeEvDocs) {
+                                            activeEvDocs.mapNotNull { ev ->
+                                                val raw = com.example.data.model.LiveEventType.fromRaw(ev.eventType)
+                                                val uiType = when {
+                                                    raw == com.example.data.model.LiveEventType.PENALTY_GOAL -> com.example.data.model.MatchEventType.PENALTY
+                                                    raw.isGoal -> com.example.data.model.MatchEventType.GOAL
+                                                    raw == com.example.data.model.LiveEventType.YELLOW_CARD || raw == com.example.data.model.LiveEventType.SECOND_YELLOW -> com.example.data.model.MatchEventType.YELLOW_CARD
+                                                    raw == com.example.data.model.LiveEventType.RED_CARD -> com.example.data.model.MatchEventType.RED_CARD
+                                                    raw == com.example.data.model.LiveEventType.SUBSTITUTION -> com.example.data.model.MatchEventType.SUBSTITUTION
+                                                    raw == com.example.data.model.LiveEventType.VAR_DECISION -> com.example.data.model.MatchEventType.VAR
+                                                    raw == com.example.data.model.LiveEventType.HALF_TIME -> com.example.data.model.MatchEventType.HALF_TIME
+                                                    raw == com.example.data.model.LiveEventType.FULL_TIME -> com.example.data.model.MatchEventType.FULL_TIME
+                                                    else -> return@mapNotNull null
+                                                }
+                                                com.example.data.model.MatchEvent(
+                                                    id = ev.id,
+                                                    minute = ev.minute.toInt(),
+                                                    extraMinute = ev.extraMinute.toInt(),
+                                                    type = uiType,
+                                                    isHome = ev.teamSide == "HOME",
+                                                    playerName = ev.playerName.ifBlank { raw.label },
+                                                    secondaryText = buildString {
+                                                        append(raw.label)
+                                                        if (ev.assistPlayerName.isNotBlank()) append(" · Ast: ${ev.assistPlayerName}")
+                                                        if (ev.mediaType.isNotBlank()) append(" · ${ev.mediaType}")
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        val mappedCommentary = remember(activeEvDocs) {
+                                            activeEvDocs.reversed().map { ev ->
+                                                val raw = com.example.data.model.LiveEventType.fromRaw(ev.eventType)
+                                                com.example.data.model.MatchCommentaryItem(
+                                                    minute = com.example.domain.MatchClockEngine.formatEventMinute(ev.minute.toInt(), ev.extraMinute.toInt()),
+                                                    text = ev.description.ifBlank { "${raw.label}: ${ev.playerName}" },
+                                                    isHighlight = raw.isGoal || raw == com.example.data.model.LiveEventType.RED_CARD
+                                                )
+                                            }
+                                        }
+                                        val enrichedMatch = baseMatch.copy(
+                                            events = if (mappedEvents.isNotEmpty()) mappedEvents else baseMatch.events,
+                                            commentary = if (mappedCommentary.isNotEmpty()) mappedCommentary else baseMatch.commentary
+                                        )
                                         MatchDetailScreen(
-                                            match = match,
-                                            standings = viewModel.dataProvider.getStandings(match.competitionId),
+                                            match = enrichedMatch,
+                                            standings = viewModel.dataProvider.getStandings(enrichedMatch.competitionId),
+                                            publishedLineups = publishedLineups,
+                                            publishedLineupPlayers = publishedLineupPlayers,
+                                            matchSubstitutions = matchSubstitutions,
                                             onBack = { currentRoute = "matches" },
                                             onWatchLive = { m -> if (m.streamUrl.isNotBlank()) openUrl(m.streamUrl) }
                                         )
@@ -526,6 +611,34 @@ private fun SgFootballMainShell(
                                             onUpdatePlayerStats = { p, g, a, apps, yc, rc, cs, sv, rt -> viewModel.updatePlayerStats(t, p, g, a, apps, yc, rc, cs, sv, rt) },
                                             onGenerateFixtures = { viewModel.generateFixtures(t) },
                                             onUpdateMatchResult = { m, hs, ascore, st, min, notes -> viewModel.updateMatchResult(t, m, hs, ascore, st, min, notes) },
+                                            onMatchControl = { m, act -> viewModel.runTournamentMatchControl(t, m, act) },
+                                            onSetStoppage = { m, mins -> viewModel.setTournamentMatchStoppage(t, m, mins) },
+                                            onQuickGoal = { m, sub ->
+                                                viewModel.recordTournamentQuickGoal(
+                                                    t, m, sub.idempotencyKey, sub.teamSide, sub.teamId, sub.teamName,
+                                                    sub.scorerId, sub.scorerName, sub.assistId, sub.assistName,
+                                                    sub.goalType, sub.matchMinute, sub.extraMinute, sub.period,
+                                                    sub.description, sub.mediaUrl, sub.mediaType
+                                                )
+                                            },
+                                            observeMatchLineups = { mId -> viewModel.observeMatchLineups(t.id, mId) },
+                                            observeMatchLineupPlayers = { mId -> viewModel.observeMatchLineupPlayers(t.id, mId) },
+                                            observeMatchSubstitutions = { mId -> viewModel.observeMatchSubstitutions(t.id, mId) },
+                                            onSaveLineup = { m, sub, existing, existingPs ->
+                                                viewModel.saveTournamentLineup(t, m, sub, existing, existingPs)
+                                            },
+                                            onAddNewPlayerFromLineup = { req, onCreated ->
+                                                viewModel.addPlayerForTournamentLineup(t, req, activePlayers, onCreated)
+                                            },
+                                            onExecuteSubstitution = { m, sub ->
+                                                viewModel.executeTournamentSubstitution(t, m, sub)
+                                            },
+                                            onLiveFormationChange = { m, lineup, onPitch, newFmt, min ->
+                                                viewModel.changeTournamentFormationLive(t, m, lineup, onPitch, newFmt, min)
+                                            },
+                                            onLiveCaptainChange = { m, lineup, allPs, newCapt, min ->
+                                                viewModel.changeTournamentCaptainLive(t, m, lineup, allPs, newCapt, min)
+                                            },
                                             onPublishNews = { title, sum, content, cat -> viewModel.publishTournamentNews(t, title, sum, content, cat) },
                                             onAddMedia = { title, desc, type, cat, url, album -> viewModel.addTournamentMedia(t, title, desc, type, cat, url, album) },
                                             onUpdateAdminPermissions = { uid, role, perms -> viewModel.updateAdminPermissions(t, uid, role, perms) },
@@ -697,7 +810,8 @@ private fun SgFootballMainShell(
                                                 SuperAdminViewModel(
                                                     adminRepo = db?.let { AdminRepository(it) },
                                                     sgRepo = db?.let { SgFootballRepository(it) },
-                                                    creatorOrgRepo = db?.let { CreatorOrgRepository(it) }
+                                                    creatorOrgRepo = db?.let { CreatorOrgRepository(it) },
+                                                    lineupRepo = db?.let { LineupRepository(it) }
                                                 )
                                             }
                                         }

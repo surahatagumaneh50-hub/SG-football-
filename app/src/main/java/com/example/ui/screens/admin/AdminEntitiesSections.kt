@@ -186,6 +186,7 @@ fun AdminMatchesSection(
             }
         }
         items(matches, key = { it.id }) { m ->
+            val clockSnap = com.example.ui.components.rememberMatchClockSnapshot(m)
             AdminCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -193,7 +194,7 @@ fun AdminMatchesSection(
                         Text("${m.roundName} · ${m.kickoffDate} ${m.kickoffTime} · Ref: ${m.referee.ifBlank { "TBD" }}", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        AdminStatusPill(m.status, if (m.status == "LIVE") SgLiveRed else SgSecondaryBlue)
+                        com.example.ui.components.LiveClockBadge(snapshot = clockSnap, compact = true)
                         TextButton(onClick = { onOpenLive(m.id) }) { Text("Live Console") }
                     }
                 }

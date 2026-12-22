@@ -48,6 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.LiveClockBadge
+import com.example.ui.components.LiveScoreboardClockPanel
+import com.example.ui.components.rememberMatchClockSnapshot
 import com.example.data.model.MatchDetailItem
 import com.example.data.model.MatchEventType
 import com.example.data.model.MatchStatus
@@ -69,6 +72,9 @@ import com.example.ui.theme.SgWarningYellow
 fun MatchDetailScreen(
     match: MatchDetailItem,
     standings: List<StandingRow>,
+    publishedLineups: List<com.example.data.model.MatchLineupDoc> = emptyList(),
+    publishedLineupPlayers: List<com.example.data.model.LineupPlayerDoc> = emptyList(),
+    matchSubstitutions: List<com.example.data.model.MatchSubstitutionDoc> = emptyList(),
     onBack: () -> Unit,
     onWatchLive: (MatchDetailItem) -> Unit
 ) {
@@ -98,6 +104,7 @@ fun MatchDetailScreen(
                     }
                 }
 
+                val clockSnap = rememberMatchClockSnapshot(match)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -116,16 +123,11 @@ fun MatchDetailScreen(
                             color = Color.White
                         )
                         if (match.status == MatchStatus.LIVE) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(SgLiveRed)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text("LIVE ${match.minute}'", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                            }
-                        } else {
+                            LiveClockBadge(snapshot = clockSnap, compact = false)
+                        } else if (match.halfTimeScore.isNotBlank()) {
                             Text("HT: ${match.halfTimeScore}", style = MaterialTheme.typography.labelSmall, color = SgSecondaryBlue)
+                        } else {
+                            LiveClockBadge(snapshot = clockSnap, compact = true, showStoppageChip = false)
                         }
                     }
                     Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -133,6 +135,14 @@ fun MatchDetailScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(match.awayTeam.name, style = MaterialTheme.typography.titleSmall, color = Color.White, textAlign = TextAlign.Center)
                     }
+                }
+
+                if (match.status == MatchStatus.LIVE) {
+                    LiveScoreboardClockPanel(
+                        snapshot = clockSnap,
+                        isSyncPending = match.isSyncPending,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
                 }
 
                 if (match.hasAuthorizedStream) {
@@ -213,6 +223,7 @@ fun MatchDetailScreen(
                                         MatchEventType.GOAL, MatchEventType.PENALTY -> SgSuccessGreen
                                         MatchEventType.YELLOW_CARD -> SgWarningYellow
                                         MatchEventType.RED_CARD -> SgLiveRed
+                                        MatchEventType.SUBSTITUTION -> SgPrimaryBlue
                                         MatchEventType.VAR -> SgSecondaryBlue
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     }
@@ -246,9 +257,56 @@ fun MatchDetailScreen(
                     }
                 }
                 1 -> {
-                    if (match.homeLineup.isEmpty()) {
+                    val pubHome = publishedLineups.firstOrNull { it.teamSide.equals("HOME", true) && it.status == "PUBLISHED" }
+                    val pubAway = publishedLineups.firstOrNull { it.teamSide.equals("AWAY", true) && it.status == "PUBLISHED" }
+                    val hasPublished = pubHome != null || pubAway != null
+                    if (!hasPublished && match.homeLineup.isEmpty()) {
                         item {
                             EmptyStateView(Icons.Default.SportsSoccer, "Lineups Pending", "Starting elevens and formations will be published before kickoff.")
+                        }
+                    } else if (hasPublished) {
+                        if (pubHome != null) {
+                            val homePs = publishedLineupPlayers.filter { it.teamSide.equals("HOME", true) }
+                            val homeBench = homePs.filter { it.role == "SUBSTITUTE" }
+                            item {
+                                Text("${match.homeTeam.name} (${pubHome.formation})${if (pubHome.coachName.isNotBlank()) " · Coach: ${pubHome.coachName}" else ""}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgPrimaryBlue)
+                                Spacer(Modifier.height(6.dp))
+                                com.example.ui.components.PublishedLineupPitch(homePs, pubHome.formation, pubHome.teamColorHex.ifBlank { match.homeTeam.primaryColorHex })
+                                if (homeBench.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Substitutes: ${homeBench.joinToString { "#${it.shirtNumber} ${it.fullName}${if (it.subbedOnMinute >= 0) " (▲${it.subbedOnMinute}')" else ""}" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        if (pubAway != null) {
+                            val awayPs = publishedLineupPlayers.filter { it.teamSide.equals("AWAY", true) }
+                            val awayBench = awayPs.filter { it.role == "SUBSTITUTE" }
+                            item {
+                                Spacer(Modifier.height(10.dp))
+                                Text("${match.awayTeam.name} (${pubAway.formation})${if (pubAway.coachName.isNotBlank()) " · Coach: ${pubAway.coachName}" else ""}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgSuccessGreen)
+                                Spacer(Modifier.height(6.dp))
+                                com.example.ui.components.PublishedLineupPitch(awayPs, pubAway.formation, pubAway.teamColorHex.ifBlank { match.awayTeam.primaryColorHex })
+                                if (awayBench.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Substitutes: ${awayBench.joinToString { "#${it.shirtNumber} ${it.fullName}${if (it.subbedOnMinute >= 0) " (▲${it.subbedOnMinute}')" else ""}" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        if (matchSubstitutions.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(8.dp))
+                                Text("SUBSTITUTIONS (${matchSubstitutions.size})", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = SgSecondaryBlue)
+                            }
+                            items(matchSubstitutions) { sub ->
+                                com.example.ui.components.SubstitutionRowBadge(
+                                    playerOffNumber = sub.playerOffNumber.toInt(),
+                                    playerOffName = sub.playerOffName,
+                                    playerOnNumber = sub.playerOnNumber.toInt(),
+                                    playerOnName = sub.playerOnName,
+                                    minuteLabel = com.example.domain.MatchClockEngine.formatEventMinute(sub.minute.toInt(), sub.extraMinute.toInt()),
+                                    reason = sub.teamName.take(12)
+                                )
+                            }
                         }
                     } else {
                         item {

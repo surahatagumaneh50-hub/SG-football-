@@ -47,42 +47,116 @@ data class ShootoutSummary(
 
 object LiveMatchEngine {
 
-    /** Validates and builds Firestore update payload for every live match state transition. */
-    fun computeTransition(match: TournamentMatchDoc, action: MatchControlAction): MatchTransitionResult {
+    /** Pure UI helper returning whether a control action is valid for the match's current status/phase. */
+    fun isActionAllowed(match: TournamentMatchDoc, action: MatchControlAction): Boolean {
         val phase = MatchPhase.fromRaw(match.matchPhase)
         val status = MatchStatus.fromRaw(match.status)
+        return when (action) {
+            MatchControlAction.START_MATCH -> status == MatchStatus.SCHEDULED || status == MatchStatus.POSTPONED
+            MatchControlAction.PAUSE_MATCH -> status == MatchStatus.LIVE && !match.pausedFlag && MatchClockEngine.isActivePlayingPhase(phase)
+            MatchControlAction.RESUME_MATCH -> status == MatchStatus.LIVE && match.pausedFlag && MatchClockEngine.isActivePlayingPhase(phase)
+            MatchControlAction.HALF_TIME -> status == MatchStatus.LIVE && phase == MatchPhase.FIRST_HALF
+            MatchControlAction.START_SECOND_HALF -> phase == MatchPhase.HALF_TIME
+            MatchControlAction.ADD_STOPPAGE -> status == MatchStatus.LIVE
+            MatchControlAction.END_REGULAR_TIME -> phase == MatchPhase.SECOND_HALF || phase == MatchPhase.FIRST_HALF
+            MatchControlAction.START_EXTRA_TIME -> phase == MatchPhase.FULL_TIME || phase == MatchPhase.SECOND_HALF
+            MatchControlAction.EXTRA_TIME_HT -> phase == MatchPhase.EXTRA_TIME_1
+            MatchControlAction.START_ET_SECOND_HALF -> phase == MatchPhase.EXTRA_TIME_HT
+            MatchControlAction.END_EXTRA_TIME -> phase == MatchPhase.EXTRA_TIME_2 || phase == MatchPhase.EXTRA_TIME_1
+            MatchControlAction.START_SHOOTOUT -> phase == MatchPhase.FULL_TIME || phase == MatchPhase.EXTRA_TIME_2
+            MatchControlAction.END_SHOOTOUT -> phase == MatchPhase.PENALTY_SHOOTOUT
+            MatchControlAction.CONFIRM_FULL_TIME,
+            MatchControlAction.POSTPONE,
+            MatchControlAction.ABANDON,
+            MatchControlAction.CANCEL,
+            MatchControlAction.REOPEN -> true
+        }
+    }
+
+    /** Validates and builds Firestore update payload for every live match state transition. */
+    fun computeTransition(
+        match: TournamentMatchDoc,
+        action: MatchControlAction,
+        nowMillis: Long = System.currentTimeMillis(),
+        regulationMinutesOverride: Int? = null
+    ): MatchTransitionResult {
+        val phase = MatchPhase.fromRaw(match.matchPhase)
+        val status = MatchStatus.fromRaw(match.status)
+        val regMin = MatchClockEngine.effectiveRegulationMinutes(
+            (regulationMinutesOverride?.toLong() ?: match.regulationDurationMinutes)
+        )
+        val halfMin = MatchClockEngine.halfMinutes(regMin)
+        val currentSnap = MatchClockEngine.computeSnapshot(match, nowMillis)
+        val serverNow = com.google.firebase.firestore.FieldValue.serverTimestamp()
+
+        fun runningElapsedAtNow(): Long = currentSnap.elapsedSeconds.coerceAtLeast(0L)
 
         return when (action) {
             MatchControlAction.START_MATCH -> {
-                if (status != MatchStatus.SCHEDULED && status != MatchStatus.POSTPONED) {
+                if (status == MatchStatus.LIVE) {
+                    MatchTransitionResult(false, "Match is already LIVE — duplicate kickoff blocked.")
+                } else if (status != MatchStatus.SCHEDULED && status != MatchStatus.POSTPONED) {
                     MatchTransitionResult(false, "Match can only start from Scheduled or Postponed state.")
                 } else {
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "status" to MatchStatus.LIVE.name,
+                            "matchStatus" to MatchStatus.LIVE.name,
                             "matchPhase" to MatchPhase.FIRST_HALF.name,
-                            "minute" to 1,
+                            "currentPeriod" to MatchPhase.FIRST_HALF.name,
+                            "minute" to 0L,
+                            "stoppageTime" to 0L,
+                            "stoppageTimeSeconds" to 0L,
+                            "accumulatedElapsedSeconds" to 0L,
+                            "regulationDurationMinutes" to regMin.toLong(),
+                            "kickoffAt" to serverNow,
+                            "periodStartedAt" to serverNow,
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to false,
                             "officialConfirmed" to false
                         ),
                         eventType = LiveEventType.KICKOFF,
-                        eventDescription = "Kickoff! First half underway."
+                        eventDescription = "Kickoff! First half underway (00:00)."
                     )
                 }
             }
             MatchControlAction.PAUSE_MATCH -> {
-                if (status != MatchStatus.LIVE || match.pausedFlag) {
+                if (status != MatchStatus.LIVE || match.pausedFlag || !MatchClockEngine.isActivePlayingPhase(phase)) {
                     MatchTransitionResult(false, "Match must be live and running to pause.")
                 } else {
-                    MatchTransitionResult(true, updates = mapOf("pausedFlag" to true))
+                    val savedSec = runningElapsedAtNow()
+                    val savedMin = (savedSec / 60L).toInt().coerceIn(0, 150)
+                    MatchTransitionResult(
+                        valid = true,
+                        updates = mapOf(
+                            "pausedFlag" to true,
+                            "pausedAt" to serverNow,
+                            "accumulatedElapsedSeconds" to savedSec,
+                            "minute" to savedMin.toLong(),
+                            "lastClockUpdateAt" to serverNow
+                        ),
+                        eventType = LiveEventType.CLOCK_PAUSED,
+                        eventDescription = "Clock paused at ${MatchClockEngine.formatMmSs(savedSec)}."
+                    )
                 }
             }
             MatchControlAction.RESUME_MATCH -> {
-                if (status != MatchStatus.LIVE || !match.pausedFlag) {
-                    MatchTransitionResult(false, "Match must be paused to resume.")
+                if (status != MatchStatus.LIVE || !match.pausedFlag || !MatchClockEngine.isActivePlayingPhase(phase)) {
+                    MatchTransitionResult(false, "Match must be paused in an active half to resume.")
                 } else {
-                    MatchTransitionResult(true, updates = mapOf("pausedFlag" to false))
+                    val savedSec = currentSnap.elapsedSeconds.coerceAtLeast(0L)
+                    MatchTransitionResult(
+                        valid = true,
+                        updates = mapOf(
+                            "pausedFlag" to false,
+                            "periodStartedAt" to serverNow,
+                            "accumulatedElapsedSeconds" to savedSec,
+                            "lastClockUpdateAt" to serverNow
+                        ),
+                        eventType = LiveEventType.CLOCK_RESUMED,
+                        eventDescription = "Clock resumed from ${MatchClockEngine.formatMmSs(savedSec)}."
+                    )
                 }
             }
             MatchControlAction.HALF_TIME -> {
@@ -90,16 +164,22 @@ object LiveMatchEngine {
                     MatchTransitionResult(false, "Half-time can only be called during the 1st Half.")
                 } else {
                     val ht = "${match.homeScore}-${match.awayScore}"
+                    val savedSec = runningElapsedAtNow().coerceAtLeast(halfMin * 60L)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
+                            "matchStatus" to MatchStatus.LIVE.name,
                             "matchPhase" to MatchPhase.HALF_TIME.name,
+                            "currentPeriod" to MatchPhase.HALF_TIME.name,
                             "halfTimeScore" to ht,
-                            "minute" to 45,
+                            "minute" to halfMin.toLong(),
+                            "accumulatedElapsedSeconds" to savedSec,
+                            "pausedAt" to serverNow,
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to true
                         ),
                         eventType = LiveEventType.HALF_TIME,
-                        eventDescription = "Half-time whistle ($ht)."
+                        eventDescription = "Half-time whistle ($ht) at ${currentSnap.shortMinuteLabel}."
                     )
                 }
             }
@@ -107,17 +187,24 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.HALF_TIME) {
                     MatchTransitionResult(false, "Second half starts from Half-Time.")
                 } else {
+                    val startSec = halfMin * 60L
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "status" to MatchStatus.LIVE.name,
+                            "matchStatus" to MatchStatus.LIVE.name,
                             "matchPhase" to MatchPhase.SECOND_HALF.name,
-                            "minute" to 46,
-                            "stoppageTime" to 0,
+                            "currentPeriod" to MatchPhase.SECOND_HALF.name,
+                            "minute" to halfMin.toLong(),
+                            "stoppageTime" to 0L,
+                            "stoppageTimeSeconds" to 0L,
+                            "accumulatedElapsedSeconds" to startSec,
+                            "periodStartedAt" to serverNow,
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to false
                         ),
                         eventType = LiveEventType.KICKOFF,
-                        eventDescription = "Second half underway."
+                        eventDescription = "Second half underway (${MatchClockEngine.formatMmSs(startSec)})."
                     )
                 }
             }
@@ -126,18 +213,32 @@ object LiveMatchEngine {
                     MatchTransitionResult(false, "Stoppage time can only be added during a live match.")
                 } else {
                     val next = (match.stoppageTime.toInt() + 1).coerceAtMost(30)
-                    MatchTransitionResult(true, updates = mapOf("stoppageTime" to next))
+                    MatchTransitionResult(
+                        valid = true,
+                        updates = mapOf(
+                            "stoppageTime" to next.toLong(),
+                            "stoppageTimeSeconds" to (next * 60L),
+                            "lastClockUpdateAt" to serverNow
+                        ),
+                        eventType = LiveEventType.STOPPAGE_ADDED,
+                        eventDescription = "Added stoppage time: +$next min."
+                    )
                 }
             }
             MatchControlAction.END_REGULAR_TIME -> {
                 if (phase != MatchPhase.SECOND_HALF && phase != MatchPhase.FIRST_HALF) {
                     MatchTransitionResult(false, "Regular time ends from an active half.")
                 } else {
+                    val savedSec = runningElapsedAtNow().coerceAtLeast(regMin * 60L)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "matchPhase" to MatchPhase.FULL_TIME.name,
-                            "minute" to 90,
+                            "currentPeriod" to MatchPhase.FULL_TIME.name,
+                            "minute" to regMin.toLong(),
+                            "accumulatedElapsedSeconds" to savedSec,
+                            "pausedAt" to serverNow,
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to true
                         ),
                         eventType = LiveEventType.FULL_TIME,
@@ -149,17 +250,24 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.FULL_TIME && phase != MatchPhase.SECOND_HALF) {
                     MatchTransitionResult(false, "Extra time starts after regular time.")
                 } else {
+                    val startSec = regMin * 60L
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "status" to MatchStatus.LIVE.name,
+                            "matchStatus" to MatchStatus.LIVE.name,
                             "matchPhase" to MatchPhase.EXTRA_TIME_1.name,
-                            "minute" to 91,
-                            "stoppageTime" to 0,
+                            "currentPeriod" to MatchPhase.EXTRA_TIME_1.name,
+                            "minute" to regMin.toLong(),
+                            "stoppageTime" to 0L,
+                            "stoppageTimeSeconds" to 0L,
+                            "accumulatedElapsedSeconds" to startSec,
+                            "periodStartedAt" to serverNow,
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to false
                         ),
                         eventType = LiveEventType.KICKOFF,
-                        eventDescription = "Extra time 1st half underway."
+                        eventDescription = "Extra time 1st half underway (${MatchClockEngine.formatMmSs(startSec)})."
                     )
                 }
             }
@@ -167,11 +275,17 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.EXTRA_TIME_1) {
                     MatchTransitionResult(false, "ET Half-time follows ET 1st Half.")
                 } else {
+                    val endEt1Sec = (regMin + 15) * 60L
+                    val savedSec = runningElapsedAtNow().coerceAtLeast(endEt1Sec)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "matchPhase" to MatchPhase.EXTRA_TIME_HT.name,
-                            "minute" to 105,
+                            "currentPeriod" to MatchPhase.EXTRA_TIME_HT.name,
+                            "minute" to (regMin + 15).toLong(),
+                            "accumulatedElapsedSeconds" to savedSec,
+                            "pausedAt" to serverNow,
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to true
                         ),
                         eventType = LiveEventType.HALF_TIME,
@@ -183,16 +297,22 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.EXTRA_TIME_HT) {
                     MatchTransitionResult(false, "ET 2nd half starts from ET Half-Time.")
                 } else {
+                    val startSec = (regMin + 15) * 60L
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "matchPhase" to MatchPhase.EXTRA_TIME_2.name,
-                            "minute" to 106,
-                            "stoppageTime" to 0,
+                            "currentPeriod" to MatchPhase.EXTRA_TIME_2.name,
+                            "minute" to (regMin + 15).toLong(),
+                            "stoppageTime" to 0L,
+                            "stoppageTimeSeconds" to 0L,
+                            "accumulatedElapsedSeconds" to startSec,
+                            "periodStartedAt" to serverNow,
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to false
                         ),
                         eventType = LiveEventType.KICKOFF,
-                        eventDescription = "Extra time 2nd half underway."
+                        eventDescription = "Extra time 2nd half underway (${MatchClockEngine.formatMmSs(startSec)})."
                     )
                 }
             }
@@ -200,11 +320,17 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.EXTRA_TIME_2 && phase != MatchPhase.EXTRA_TIME_1) {
                     MatchTransitionResult(false, "End Extra Time requires an active ET half.")
                 } else {
+                    val endEt2Sec = (regMin + 30) * 60L
+                    val savedSec = runningElapsedAtNow().coerceAtLeast(endEt2Sec)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "matchPhase" to MatchPhase.FULL_TIME.name,
-                            "minute" to 120,
+                            "currentPeriod" to MatchPhase.FULL_TIME.name,
+                            "minute" to (regMin + 30).toLong(),
+                            "accumulatedElapsedSeconds" to savedSec,
+                            "pausedAt" to serverNow,
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to true
                         ),
                         eventType = LiveEventType.FULL_TIME,
@@ -216,12 +342,18 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.FULL_TIME && phase != MatchPhase.EXTRA_TIME_2) {
                     MatchTransitionResult(false, "Penalty shootout starts after regular or extra time.")
                 } else {
+                    val savedSec = runningElapsedAtNow()
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "status" to MatchStatus.LIVE.name,
+                            "matchStatus" to MatchStatus.LIVE.name,
                             "matchPhase" to MatchPhase.PENALTY_SHOOTOUT.name,
+                            "currentPeriod" to MatchPhase.PENALTY_SHOOTOUT.name,
                             "shootoutStatus" to "IN_PROGRESS",
+                            "accumulatedElapsedSeconds" to savedSec,
+                            "pausedAt" to serverNow,
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to true
                         ),
                         eventType = LiveEventType.PENALTY_AWARDED,
@@ -237,7 +369,9 @@ object LiveMatchEngine {
                         valid = true,
                         updates = mapOf(
                             "matchPhase" to MatchPhase.FULL_TIME.name,
+                            "currentPeriod" to MatchPhase.FULL_TIME.name,
                             "shootoutStatus" to "DECIDED",
+                            "lastClockUpdateAt" to serverNow,
                             "pausedFlag" to true
                         ),
                         eventType = LiveEventType.FULL_TIME,
@@ -246,12 +380,18 @@ object LiveMatchEngine {
                 }
             }
             MatchControlAction.CONFIRM_FULL_TIME -> {
+                val savedSec = runningElapsedAtNow()
                 MatchTransitionResult(
                     valid = true,
                     updates = mapOf(
                         "status" to MatchStatus.FINISHED.name,
+                        "matchStatus" to MatchStatus.FINISHED.name,
                         "matchPhase" to MatchPhase.FULL_TIME.name,
+                        "currentPeriod" to MatchPhase.FULL_TIME.name,
                         "officialConfirmed" to true,
+                        "accumulatedElapsedSeconds" to savedSec,
+                        "pausedAt" to serverNow,
+                        "lastClockUpdateAt" to serverNow,
                         "pausedFlag" to true
                     ),
                     eventType = LiveEventType.FULL_TIME,
@@ -263,7 +403,12 @@ object LiveMatchEngine {
                     true,
                     updates = mapOf(
                         "status" to MatchStatus.POSTPONED.name,
+                        "matchStatus" to MatchStatus.POSTPONED.name,
                         "matchPhase" to MatchPhase.POSTPONED.name,
+                        "currentPeriod" to MatchPhase.POSTPONED.name,
+                        "accumulatedElapsedSeconds" to runningElapsedAtNow(),
+                        "pausedAt" to serverNow,
+                        "lastClockUpdateAt" to serverNow,
                         "pausedFlag" to true
                     )
                 )
@@ -273,7 +418,12 @@ object LiveMatchEngine {
                     true,
                     updates = mapOf(
                         "status" to MatchStatus.ABANDONED.name,
+                        "matchStatus" to MatchStatus.ABANDONED.name,
                         "matchPhase" to MatchPhase.ABANDONED.name,
+                        "currentPeriod" to MatchPhase.ABANDONED.name,
+                        "accumulatedElapsedSeconds" to runningElapsedAtNow(),
+                        "pausedAt" to serverNow,
+                        "lastClockUpdateAt" to serverNow,
                         "pausedFlag" to true
                     )
                 )
@@ -283,7 +433,12 @@ object LiveMatchEngine {
                     true,
                     updates = mapOf(
                         "status" to MatchStatus.CANCELLED.name,
+                        "matchStatus" to MatchStatus.CANCELLED.name,
                         "matchPhase" to MatchPhase.CANCELLED.name,
+                        "currentPeriod" to MatchPhase.CANCELLED.name,
+                        "accumulatedElapsedSeconds" to runningElapsedAtNow(),
+                        "pausedAt" to serverNow,
+                        "lastClockUpdateAt" to serverNow,
                         "pausedFlag" to true
                     )
                 )
@@ -293,8 +448,12 @@ object LiveMatchEngine {
                     true,
                     updates = mapOf(
                         "status" to MatchStatus.LIVE.name,
+                        "matchStatus" to MatchStatus.LIVE.name,
                         "matchPhase" to MatchPhase.SECOND_HALF.name,
+                        "currentPeriod" to MatchPhase.SECOND_HALF.name,
                         "officialConfirmed" to false,
+                        "accumulatedElapsedSeconds" to runningElapsedAtNow().coerceAtLeast(halfMin * 60L),
+                        "lastClockUpdateAt" to serverNow,
                         "pausedFlag" to true
                     )
                 )
@@ -348,6 +507,49 @@ object LiveMatchEngine {
             return if (teamSide == "HOME") "AWAY" else "HOME"
         }
         return teamSide
+    }
+
+    /** Computes the projected (homeScore, awayScore) after confirming a goal event. */
+    fun projectedScoreAfterGoal(
+        match: TournamentMatchDoc,
+        teamSide: String,
+        eventType: LiveEventType
+    ): Pair<Int, Int> {
+        val h = match.homeScore.toInt()
+        val a = match.awayScore.toInt()
+        if (!eventType.isGoal) return h to a
+        val creditSide = scoreSideForGoal(teamSide, eventType)
+        return if (creditSide == "HOME") (h + 1) to a else h to (a + 1)
+    }
+
+    /** Generates clear broadcast commentary text for a confirmed goal event. */
+    fun formatGoalCommentary(
+        scorerName: String,
+        teamName: String,
+        eventType: LiveEventType,
+        minuteLabel: String,
+        assistName: String,
+        homeShort: String,
+        newHomeScore: Int,
+        newAwayScore: Int,
+        awayShort: String,
+        description: String = ""
+    ): String {
+        val who = scorerName.ifBlank { "Unlisted scorer" }
+        val kind = when (eventType) {
+            LiveEventType.PENALTY_GOAL -> "Penalty goal (normal play)"
+            LiveEventType.OWN_GOAL -> "Own goal"
+            LiveEventType.FREE_KICK_GOAL -> "Free-kick goal"
+            LiveEventType.HEADER_GOAL -> "Header goal"
+            LiveEventType.COUNTER_ATTACK_GOAL -> "Counter-attack goal"
+            LiveEventType.OTHER_GOAL -> "Goal"
+            else -> "Goal"
+        }
+        val ast = if (assistName.isNotBlank() && eventType != LiveEventType.OWN_GOAL && eventType != LiveEventType.PENALTY_GOAL) {
+            " Assisted by $assistName."
+        } else ""
+        val extra = if (description.isNotBlank()) " ${description.trim()}" else ""
+        return "GOAL! $minuteLabel $kind by $who ($teamName).$ast Score: $homeShort $newHomeScore-$newAwayScore $awayShort.$extra".take(400)
     }
 
     fun hasDuplicateFixture(

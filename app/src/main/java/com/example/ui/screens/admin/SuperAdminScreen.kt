@@ -101,6 +101,9 @@ fun SuperAdminScreen(
     val selectedMatch by viewModel.selectedMatch.collectAsStateWithLifecycle()
     val matchEvents by viewModel.selectedMatchEvents.collectAsStateWithLifecycle()
     val penalties by viewModel.selectedPenaltyAttempts.collectAsStateWithLifecycle()
+    val matchLineups by viewModel.selectedMatchLineups.collectAsStateWithLifecycle()
+    val matchLineupPlayers by viewModel.selectedMatchLineupPlayers.collectAsStateWithLifecycle()
+    val matchSubstitutions by viewModel.selectedMatchSubstitutions.collectAsStateWithLifecycle()
     val users by viewModel.users.collectAsStateWithLifecycle()
     val allOrganizations by viewModel.allOrganizations.collectAsStateWithLifecycle()
     val allCreators by viewModel.allCreators.collectAsStateWithLifecycle()
@@ -218,9 +221,30 @@ fun SuperAdminScreen(
                                     onOpenMatch = { viewModel.selectMatch(it) }
                                 )
                                 AdminNavSection.LIVE_CONTROL -> AdminLiveControlSection(
-                                    matches = matches, selectedMatch = selectedMatch, events = matchEvents,
+                                    matches = matches, selectedMatch = selectedMatch,
+                                    teams = teams, players = players, events = matchEvents,
+                                    lineups = matchLineups, lineupPlayers = matchLineupPlayers,
+                                    substitutions = matchSubstitutions,
                                     isBusy = isBusy, onSelectMatch = viewModel::selectMatch,
-                                    onAction = viewModel::runMatchControl, onSaveOfficials = viewModel::updateMatchOfficials
+                                    onAction = viewModel::runMatchControl,
+                                    onQuickGoal = { sub ->
+                                        viewModel.recordQuickGoal(
+                                            sub.idempotencyKey, sub.teamSide, sub.teamId, sub.teamName,
+                                            sub.scorerId, sub.scorerName, sub.assistId, sub.assistName,
+                                            sub.goalType, sub.matchMinute, sub.extraMinute, sub.period,
+                                            sub.description, sub.mediaUrl, sub.mediaType
+                                        )
+                                    },
+                                    onCorrectGoal = viewModel::correctGoalEvent,
+                                    onReverseEvent = viewModel::reverseEvent,
+                                    onSetStoppage = viewModel::setMatchStoppage,
+                                    onCorrectKickoff = viewModel::correctKickoffOffset,
+                                    onSaveOfficials = viewModel::updateMatchOfficials,
+                                    onSaveLineup = viewModel::saveLineup,
+                                    onAddNewPlayer = { req, onCreated -> viewModel.addPlayerForLineup(req, onCreated = onCreated) },
+                                    onExecuteSubstitution = viewModel::executeSubstitution,
+                                    onLiveFormationChange = viewModel::changeFormationLive,
+                                    onLiveCaptainChange = viewModel::changeCaptainLive
                                 )
                                 AdminNavSection.MATCHES -> AdminMatchesSection(
                                     teams = teams, matches = matches,
@@ -230,7 +254,10 @@ fun SuperAdminScreen(
                                 )
                                 AdminNavSection.GOALS_EVENTS -> AdminGoalsEventsSection(
                                     match = selectedMatch, players = players, events = matchEvents,
-                                    onRecordEvent = viewModel::recordEvent, onReverseEvent = viewModel::reverseEvent
+                                    onRecordEvent = viewModel::recordEvent,
+                                    onReverseEvent = viewModel::reverseEvent,
+                                    onEditEventTime = viewModel::updateEventTime,
+                                    onCorrectGoal = viewModel::correctGoalEvent
                                 )
                                 AdminNavSection.PENALTIES -> AdminPenaltiesSection(
                                     match = selectedMatch, players = players, attempts = penalties,

@@ -21,8 +21,11 @@ import com.example.data.model.TournamentPlayerDoc
 import com.example.data.model.TournamentTeamDoc
 import com.example.data.model.UserProfileDoc
 import com.example.domain.LiveMatchEngine
+import com.example.domain.MatchClockEngine
 import com.example.domain.MatchControlAction
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import java.util.Date
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -295,7 +298,7 @@ class AdminRepository(
         )
     }
 
-    // --- Live Match Control Center Mutations ---
+    // --- Live Match Control Center Mutations (Atomic Transactions) ---
     suspend fun executeMatchControl(
         tournament: TournamentDoc,
         match: TournamentMatchDoc,
@@ -305,51 +308,227 @@ class AdminRepository(
         val path = "tournaments/${tournament.id}/matches/${match.id}"
         return try {
             val uid = requireUid()
-            val transition = LiveMatchEngine.computeTransition(match, action)
-            if (!transition.valid) {
-                return Result.failure(IllegalStateException(transition.error))
-            }
             val matchRef = db.collection("tournaments").document(tournament.id).collection("matches").document(match.id)
-            val batch = db.batch()
-            val updates = transition.updates.toMutableMap().apply {
-                put("updatedAt", FieldValue.serverTimestamp())
-            }
-            batch.update(matchRef, updates)
-            if (transition.eventType != null) {
-                val evRef = matchRef.collection("events").document()
-                batch.set(
-                    evRef,
-                    mapOf(
-                        "ownerId" to tournament.ownerId,
-                        "memberUids" to tournament.memberUids,
-                        "visibility" to tournament.visibility,
-                        "matchId" to match.id,
-                        "teamId" to "",
-                        "teamName" to "",
-                        "teamSide" to "OFFICIAL",
-                        "playerId" to "",
-                        "playerName" to "",
-                        "assistPlayerId" to "",
-                        "assistPlayerName" to "",
-                        "eventType" to transition.eventType.name,
-                        "minute" to ((updates["minute"] as? Number)?.toInt() ?: match.minute.toInt()),
-                        "extraMinute" to match.stoppageTime.toInt(),
-                        "description" to transition.eventDescription.take(400),
-                        "verificationStatus" to "CONFIRMED",
-                        "createdBy" to uid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val regMinOverride = tournament.matchDurationMinutes.toInt().takeIf { it in 20..180 }
+
+            var prevSummary = "${match.status}/${match.matchPhase} ${match.homeScore}-${match.awayScore}"
+            var newSummary = ""
+
+            db.runTransaction { tx ->
+                val snap = tx.get(matchRef)
+                val fresh = snap.toObject(TournamentMatchDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: throw IllegalStateException("Match record no longer exists.")
+                val nowMillis = System.currentTimeMillis()
+                prevSummary = "${fresh.status}/${fresh.matchPhase} ${fresh.homeScore}-${fresh.awayScore}"
+                val transition = LiveMatchEngine.computeTransition(fresh, action, nowMillis, regMinOverride)
+                if (!transition.valid) {
+                    throw InvalidMatchTransitionException(transition.error)
+                }
+                val updates = transition.updates.toMutableMap().apply {
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                tx.update(matchRef, updates)
+                newSummary = "${updates["status"] ?: fresh.status}/${updates["matchPhase"] ?: fresh.matchPhase}"
+
+                if (transition.eventType != null) {
+                    val clockSnap = MatchClockEngine.computeSnapshot(fresh, nowMillis)
+                    val evRef = matchRef.collection("events").document()
+                    tx.set(
+                        evRef,
+                        mapOf(
+                            "ownerId" to tournament.ownerId,
+                            "memberUids" to tournament.memberUids,
+                            "visibility" to tournament.visibility,
+                            "matchId" to fresh.id,
+                            "teamId" to "",
+                            "teamName" to "",
+                            "teamSide" to "OFFICIAL",
+                            "playerId" to "",
+                            "playerName" to "",
+                            "assistPlayerId" to "",
+                            "assistPlayerName" to "",
+                            "eventType" to transition.eventType.name,
+                            "minute" to ((updates["minute"] as? Number)?.toInt() ?: clockSnap.minuteForEvent).coerceIn(0, 150),
+                            "extraMinute" to clockSnap.extraMinuteForEvent.coerceIn(0, 30),
+                            "description" to transition.eventDescription.take(400),
+                            "verificationStatus" to "CONFIRMED",
+                            "createdBy" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
-            }
-            batch.commit().await()
+                }
+            }.await()
+
             writeGlobalAudit(
                 action = "MATCH_${action.name}",
                 entityType = "MATCH",
                 entityId = match.id,
-                previousValue = "${match.status}/${match.matchPhase} ${match.homeScore}-${match.awayScore}",
-                newValue = "${updates["status"] ?: match.status}/${updates["matchPhase"] ?: match.matchPhase}",
+                previousValue = prevSummary,
+                newValue = newSummary,
                 reason = reason.ifBlank { action.label }
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: InvalidMatchTransitionException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private class InvalidMatchTransitionException(message: String) : IllegalStateException(message)
+
+    /** Configures stoppage / added time (in minutes) while keeping the running match clock active. */
+    suspend fun setMatchStoppageMinutes(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        stoppageMinutes: Int
+    ): Result<Unit> {
+        val path = "tournaments/${tournament.id}/matches/${match.id}"
+        return try {
+            val uid = requireUid()
+            val clamped = stoppageMinutes.coerceIn(0, 30)
+            val matchRef = db.collection("tournaments").document(tournament.id).collection("matches").document(match.id)
+            val clockSnap = MatchClockEngine.computeSnapshot(match)
+            val batch = db.batch()
+            batch.update(
+                matchRef,
+                mapOf(
+                    "stoppageTime" to clamped.toLong(),
+                    "stoppageTimeSeconds" to (clamped * 60L),
+                    "lastClockUpdateAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val evRef = matchRef.collection("events").document()
+            batch.set(
+                evRef,
+                mapOf(
+                    "ownerId" to tournament.ownerId,
+                    "memberUids" to tournament.memberUids,
+                    "visibility" to tournament.visibility,
+                    "matchId" to match.id,
+                    "teamId" to "",
+                    "teamName" to "",
+                    "teamSide" to "OFFICIAL",
+                    "playerId" to "",
+                    "playerName" to "",
+                    "assistPlayerId" to "",
+                    "assistPlayerName" to "",
+                    "eventType" to LiveEventType.STOPPAGE_ADDED.name,
+                    "minute" to clockSnap.minuteForEvent.coerceIn(0, 150),
+                    "extraMinute" to 0,
+                    "description" to "Stoppage time set to +$clamped min (${clockSnap.periodLabel}).",
+                    "verificationStatus" to "CONFIRMED",
+                    "createdBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            writeGlobalAudit(
+                action = "MATCH_STOPPAGE_SET",
+                entityType = "MATCH",
+                entityId = match.id,
+                previousValue = "+${match.stoppageTime}'",
+                newValue = "+$clamped'",
+                reason = "Operator updated stoppage time"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /** Authorized correction of the official kickoff timestamp (adjusts running clock cleanly). */
+    suspend fun correctKickoffTimestamp(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        offsetMinutesDelta: Int,
+        reason: String
+    ): Result<Unit> {
+        val path = "tournaments/${tournament.id}/matches/${match.id}"
+        return try {
+            requireUid()
+            val matchRef = db.collection("tournaments").document(tournament.id).collection("matches").document(match.id)
+            val deltaMillis = offsetMinutesDelta * 60_000L
+            var updatedDesc = ""
+            db.runTransaction { tx ->
+                val snap = tx.get(matchRef)
+                val fresh = snap.toObject(TournamentMatchDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: throw IllegalStateException("Match record not found.")
+                val nowMs = System.currentTimeMillis()
+                val baseKickoff = fresh.kickoffAt?.toDate()?.time ?: nowMs
+                val newKickoff = (baseKickoff + deltaMillis).coerceAtMost(nowMs)
+                val updates = mutableMapOf<String, Any>(
+                    "kickoffAt" to Timestamp(Date(newKickoff)),
+                    "lastClockUpdateAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (fresh.periodStartedAt != null && fresh.matchPhase == "FIRST_HALF") {
+                    val baseStart = fresh.periodStartedAt.toDate().time
+                    val newStart = (baseStart + deltaMillis).coerceAtMost(nowMs)
+                    updates["periodStartedAt"] = Timestamp(Date(newStart))
+                    val newElapsed = ((nowMs - newStart) / 1000L).coerceAtLeast(0L) + fresh.accumulatedElapsedSeconds
+                    updates["minute"] = (newElapsed / 60L).coerceIn(0L, 150L)
+                }
+                tx.update(matchRef, updates)
+                updatedDesc = "Kickoff adjusted by ${if (offsetMinutesDelta >= 0) "+" else ""}${offsetMinutesDelta}m"
+            }.await()
+            writeGlobalAudit(
+                action = "MATCH_KICKOFF_CORRECTED",
+                entityType = "MATCH",
+                entityId = match.id,
+                previousValue = match.kickoffAt?.toDate()?.toString() ?: "unset",
+                newValue = updatedDesc,
+                reason = reason.ifBlank { "Authorized kickoff timestamp correction" }
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /** Authorized edit of a recorded event's match minute / extra minute with audit trail. */
+    suspend fun updateMatchEventTime(
+        tournamentId: String,
+        matchId: String,
+        event: MatchEventDoc,
+        newMinute: Int,
+        newExtraMinute: Int,
+        reason: String
+    ): Result<Unit> {
+        val path = "tournaments/$tournamentId/matches/$matchId/events/${event.id}"
+        return try {
+            requireUid()
+            val m = newMinute.coerceIn(0, 150)
+            val ext = newExtraMinute.coerceIn(0, 30)
+            db.collection("tournaments").document(tournamentId)
+                .collection("matches").document(matchId)
+                .collection("events").document(event.id)
+                .update(
+                    mapOf(
+                        "minute" to m,
+                        "extraMinute" to ext,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            writeGlobalAudit(
+                action = "EVENT_TIME_CORRECTED",
+                entityType = "MATCH_EVENT",
+                entityId = event.id,
+                previousValue = MatchClockEngine.formatEventMinute(event.minute.toInt(), event.extraMinute.toInt()),
+                newValue = MatchClockEngine.formatEventMinute(m, ext),
+                reason = reason.ifBlank { "Authorized event timestamp correction" }
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -451,14 +630,14 @@ class AdminRepository(
             if (eventType.isGoal) {
                 val side = LiveMatchEngine.scoreSideForGoal(teamSide, eventType)
                 val scoreField = if (side == "HOME") "homeScore" else "awayScore"
-                batch.update(
-                    matchRef,
-                    mapOf(
-                        scoreField to FieldValue.increment(1L),
-                        "minute" to minute.coerceIn(0, 150),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val scoreUpdate = mutableMapOf<String, Any>(
+                    scoreField to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (match.periodStartedAt == null && match.kickoffAt == null) {
+                    scoreUpdate["minute"] = minute.coerceIn(0, 150)
+                }
+                batch.update(matchRef, scoreUpdate)
                 if (playerId.isNotBlank() && eventType != LiveEventType.OWN_GOAL) {
                     val pRef = db.collection("tournaments").document(tournament.id).collection("players").document(playerId)
                     val pUpdates = mutableMapOf<String, Any>(
@@ -566,6 +745,347 @@ class AdminRepository(
                 previousValue = "CONFIRMED ${type.label} ${event.minute}'",
                 newValue = "REVERSED",
                 reason = reason.ifBlank { "VAR / Admin correction" }
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomic, idempotent Quick Goal Entry transaction.
+     * Uses idempotencyKey as the event document ID so double-taps or network retries
+     * can NEVER create duplicate goals or double-increment scores/stats.
+     */
+    suspend fun recordQuickGoal(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        idempotencyKey: String,
+        teamSide: String,
+        teamId: String,
+        teamName: String,
+        scorerPlayerId: String,
+        scorerPlayerName: String,
+        assistPlayerId: String,
+        assistPlayerName: String,
+        goalType: LiveEventType,
+        matchMinute: Int,
+        extraMinute: Int,
+        period: String,
+        description: String,
+        mediaUrl: String = "",
+        mediaType: String = ""
+    ): Result<String> {
+        val safeKey = idempotencyKey.replace(Regex("[^A-Za-z0-9_-]"), "").take(80).ifBlank {
+            "g_${System.currentTimeMillis()}"
+        }
+        val path = "tournaments/${tournament.id}/matches/${match.id}/events/$safeKey"
+        return try {
+            val uid = requireUid()
+            require(goalType.isGoal) { "Selected event type is not an official match goal." }
+
+            val matchRef = db.collection("tournaments").document(tournament.id).collection("matches").document(match.id)
+            val evRef = matchRef.collection("events").document(safeKey)
+            val playersCol = db.collection("tournaments").document(tournament.id).collection("players")
+            val effectiveAssistId = if (goalType == LiveEventType.OWN_GOAL || goalType == LiveEventType.PENALTY_GOAL || assistPlayerId == scorerPlayerId) "" else assistPlayerId
+            val effectiveAssistName = if (effectiveAssistId.isBlank() && (goalType == LiveEventType.OWN_GOAL || goalType == LiveEventType.PENALTY_GOAL)) "" else assistPlayerName.trim().take(80)
+
+            var finalHome = match.homeScore.toInt()
+            var finalAway = match.awayScore.toInt()
+            var commentary = ""
+
+            db.runTransaction { tx ->
+                // 1. ALL READS FIRST
+                val evSnap = tx.get(evRef)
+                if (evSnap.exists()) {
+                    throw IllegalStateException("Goal already recorded (duplicate prevented).")
+                }
+                val mSnap = tx.get(matchRef)
+                val status = mSnap.getString("status") ?: ""
+                if (status != "LIVE") {
+                    throw IllegalStateException("Match must be LIVE to record a quick goal.")
+                }
+                val curHome = mSnap.getLong("homeScore") ?: 0L
+                val curAway = mSnap.getLong("awayScore") ?: 0L
+                val hShort = mSnap.getString("homeShort").orEmpty().ifBlank { match.homeShort.ifBlank { "HOM" } }
+                val aShort = mSnap.getString("awayShort").orEmpty().ifBlank { match.awayShort.ifBlank { "AWY" } }
+
+                val scorerRef = if (scorerPlayerId.isNotBlank() && goalType != LiveEventType.OWN_GOAL) playersCol.document(scorerPlayerId) else null
+                val scorerSnap = scorerRef?.let { tx.get(it) }
+                val assistRef = if (effectiveAssistId.isNotBlank()) playersCol.document(effectiveAssistId) else null
+                val assistSnap = assistRef?.let { tx.get(it) }
+
+                // 2. COMPUTE NEW SCORE & COMMENTARY
+                val creditSide = LiveMatchEngine.scoreSideForGoal(teamSide, goalType)
+                val newHome = if (creditSide == "HOME") curHome + 1L else curHome
+                val newAway = if (creditSide == "AWAY") curAway + 1L else curAway
+                finalHome = newHome.toInt()
+                finalAway = newAway.toInt()
+
+                val minLabel = MatchClockEngine.formatEventMinute(matchMinute.coerceIn(0, 150), extraMinute.coerceIn(0, 30))
+                commentary = LiveMatchEngine.formatGoalCommentary(
+                    scorerName = scorerPlayerName,
+                    teamName = teamName,
+                    eventType = goalType,
+                    minuteLabel = minLabel,
+                    assistName = effectiveAssistName,
+                    homeShort = hShort,
+                    newHomeScore = finalHome,
+                    newAwayScore = finalAway,
+                    awayShort = aShort,
+                    description = description
+                )
+
+                // 3. ALL WRITES
+                val evData = mutableMapOf<String, Any>(
+                    "ownerId" to tournament.ownerId,
+                    "memberUids" to tournament.memberUids,
+                    "visibility" to tournament.visibility,
+                    "matchId" to match.id,
+                    "tournamentId" to tournament.id,
+                    "teamId" to teamId.take(128),
+                    "teamName" to teamName.take(80),
+                    "teamSide" to teamSide,
+                    "playerId" to scorerPlayerId.take(128),
+                    "playerName" to scorerPlayerName.trim().take(80),
+                    "assistPlayerId" to effectiveAssistId.take(128),
+                    "assistPlayerName" to effectiveAssistName,
+                    "eventType" to goalType.name,
+                    "minute" to matchMinute.coerceIn(0, 150),
+                    "extraMinute" to extraMinute.coerceIn(0, 30),
+                    "period" to period.take(40),
+                    "description" to commentary,
+                    "mediaUrl" to mediaUrl.trim().take(500),
+                    "mediaType" to mediaType.trim().take(20),
+                    "isPenaltyInPlay" to (goalType == LiveEventType.PENALTY_GOAL),
+                    "verificationStatus" to "CONFIRMED",
+                    "createdBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                tx.set(evRef, evData)
+
+                tx.update(
+                    matchRef,
+                    mapOf(
+                        "homeScore" to newHome,
+                        "awayScore" to newAway,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                if (scorerRef != null && scorerSnap != null && scorerSnap.exists()) {
+                    val curGoals = scorerSnap.getLong("goals") ?: 0L
+                    val curApps = scorerSnap.getLong("appearances") ?: 0L
+                    val pUpdates = mutableMapOf<String, Any>(
+                        "goals" to curGoals + 1L,
+                        "appearances" to curApps.coerceAtLeast(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (goalType == LiveEventType.PENALTY_GOAL) {
+                        val curPens = scorerSnap.getLong("penalties") ?: 0L
+                        pUpdates["penalties"] = curPens + 1L
+                    }
+                    tx.update(scorerRef, pUpdates)
+                }
+
+                if (assistRef != null && assistSnap != null && assistSnap.exists()) {
+                    val curAst = assistSnap.getLong("assists") ?: 0L
+                    tx.update(
+                        assistRef,
+                        mapOf("assists" to curAst + 1L, "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
+            }.await()
+
+            writeGlobalAudit(
+                action = "QUICK_GOAL_RECORDED",
+                entityType = "MATCH_EVENT",
+                entityId = safeKey,
+                previousValue = "${match.homeScore}-${match.awayScore}",
+                newValue = "$finalHome-$finalAway · ${goalType.label} · ${scorerPlayerName.ifBlank { "Unlisted" }} ($matchMinute')",
+                reason = description.ifBlank { "Quick Goal Entry" }
+            )
+
+            // Best-effort follower broadcast notification (never blocks goal recording for non-platform tournament owners)
+            runCatching {
+                db.collection("broadcastNotifications").document().set(
+                    mapOf(
+                        "title" to "GOAL! ${match.homeShort} $finalHome-$finalAway ${match.awayShort}".take(120),
+                        "body" to commentary.take(500),
+                        "category" to "GOAL",
+                        "audience" to "TOURNAMENT_FOLLOWERS",
+                        "targetId" to tournament.id,
+                        "createdBy" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            Result.success(safeKey)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Transactional goal correction — updates scorer, assist, goal type (even OWN_GOAL flips!),
+     * minute/stoppage minute, and description while keeping match score and player stats 100% consistent.
+     */
+    suspend fun correctGoalEvent(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        oldEvent: MatchEventDoc,
+        newScorerId: String,
+        newScorerName: String,
+        newAssistId: String,
+        newAssistName: String,
+        newGoalType: LiveEventType,
+        newMinute: Int,
+        newExtraMinute: Int,
+        newDescription: String,
+        reason: String
+    ): Result<Unit> {
+        val path = "tournaments/${tournament.id}/matches/${match.id}/events/${oldEvent.id}"
+        return try {
+            val uid = requireUid()
+            require(newGoalType.isGoal) { "Correction type must be a valid goal type." }
+            require(reason.isNotBlank()) { "A correction reason is required for the audit log." }
+            if (oldEvent.verificationStatus == "REVERSED") {
+                return Result.failure(IllegalStateException("Cannot edit a reversed goal."))
+            }
+
+            val oldType = LiveEventType.fromRaw(oldEvent.eventType)
+            val matchRef = db.collection("tournaments").document(tournament.id).collection("matches").document(match.id)
+            val evRef = matchRef.collection("events").document(oldEvent.id)
+            val playersCol = db.collection("tournaments").document(tournament.id).collection("players")
+
+            val effectiveNewAssistId = if (newGoalType == LiveEventType.OWN_GOAL || newGoalType == LiveEventType.PENALTY_GOAL || newAssistId == newScorerId) "" else newAssistId
+            val effectiveNewAssistName = if (effectiveNewAssistId.isBlank() && (newGoalType == LiveEventType.OWN_GOAL || newGoalType == LiveEventType.PENALTY_GOAL)) "" else newAssistName.trim().take(80)
+
+            val playerIdsToRead = listOfNotNull(
+                oldEvent.playerId.takeIf { it.isNotBlank() },
+                oldEvent.assistPlayerId.takeIf { it.isNotBlank() },
+                newScorerId.takeIf { it.isNotBlank() },
+                effectiveNewAssistId.takeIf { it.isNotBlank() }
+            ).distinct()
+
+            db.runTransaction { tx ->
+                // 1. ALL READS FIRST
+                val mSnap = tx.get(matchRef)
+                val evSnap = tx.get(evRef)
+                if (!evSnap.exists()) throw IllegalStateException("Goal event no longer exists.")
+                if (evSnap.getString("verificationStatus") == "REVERSED") {
+                    throw IllegalStateException("Goal was already reversed.")
+                }
+
+                val playerSnaps = playerIdsToRead.associateWith { tx.get(playersCol.document(it)) }
+
+                // 2. SCORE DELTA (handles switching to/from OWN_GOAL)
+                var curHome = mSnap.getLong("homeScore") ?: 0L
+                var curAway = mSnap.getLong("awayScore") ?: 0L
+                val oldCreditSide = LiveMatchEngine.scoreSideForGoal(oldEvent.teamSide, oldType)
+                val newCreditSide = LiveMatchEngine.scoreSideForGoal(oldEvent.teamSide, newGoalType)
+                if (oldCreditSide != newCreditSide) {
+                    if (oldCreditSide == "HOME") {
+                        curHome = (curHome - 1L).coerceAtLeast(0L)
+                        curAway += 1L
+                    } else {
+                        curAway = (curAway - 1L).coerceAtLeast(0L)
+                        curHome += 1L
+                    }
+                }
+
+                // 3. ACCUMULATE PLAYER STAT DELTAS PER PLAYER ID
+                val goalDeltas = mutableMapOf<String, Long>()
+                val penDeltas = mutableMapOf<String, Long>()
+                val assistDeltas = mutableMapOf<String, Long>()
+
+                if (oldEvent.playerId.isNotBlank() && oldType != LiveEventType.OWN_GOAL) {
+                    goalDeltas[oldEvent.playerId] = (goalDeltas[oldEvent.playerId] ?: 0L) - 1L
+                    if (oldType == LiveEventType.PENALTY_GOAL) {
+                        penDeltas[oldEvent.playerId] = (penDeltas[oldEvent.playerId] ?: 0L) - 1L
+                    }
+                }
+                if (newScorerId.isNotBlank() && newGoalType != LiveEventType.OWN_GOAL) {
+                    goalDeltas[newScorerId] = (goalDeltas[newScorerId] ?: 0L) + 1L
+                    if (newGoalType == LiveEventType.PENALTY_GOAL) {
+                        penDeltas[newScorerId] = (penDeltas[newScorerId] ?: 0L) + 1L
+                    }
+                }
+                if (oldEvent.assistPlayerId.isNotBlank()) {
+                    assistDeltas[oldEvent.assistPlayerId] = (assistDeltas[oldEvent.assistPlayerId] ?: 0L) - 1L
+                }
+                if (effectiveNewAssistId.isNotBlank()) {
+                    assistDeltas[effectiveNewAssistId] = (assistDeltas[effectiveNewAssistId] ?: 0L) + 1L
+                }
+
+                // 4. ALL WRITES
+                val minLabel = MatchClockEngine.formatEventMinute(newMinute.coerceIn(0, 150), newExtraMinute.coerceIn(0, 30))
+                val updatedCommentary = LiveMatchEngine.formatGoalCommentary(
+                    scorerName = newScorerName,
+                    teamName = oldEvent.teamName,
+                    eventType = newGoalType,
+                    minuteLabel = minLabel,
+                    assistName = effectiveNewAssistName,
+                    homeShort = match.homeShort.ifBlank { "HOM" },
+                    newHomeScore = curHome.toInt(),
+                    newAwayScore = curAway.toInt(),
+                    awayShort = match.awayShort.ifBlank { "AWY" },
+                    description = newDescription
+                )
+
+                tx.update(
+                    evRef,
+                    mapOf(
+                        "playerId" to newScorerId.take(128),
+                        "playerName" to newScorerName.trim().take(80),
+                        "assistPlayerId" to effectiveNewAssistId.take(128),
+                        "assistPlayerName" to effectiveNewAssistName,
+                        "eventType" to newGoalType.name,
+                        "minute" to newMinute.coerceIn(0, 150),
+                        "extraMinute" to newExtraMinute.coerceIn(0, 30),
+                        "description" to updatedCommentary,
+                        "isPenaltyInPlay" to (newGoalType == LiveEventType.PENALTY_GOAL),
+                        "correctedBy" to uid,
+                        "correctionReason" to reason.trim().take(240),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                if (oldCreditSide != newCreditSide) {
+                    tx.update(matchRef, mapOf("homeScore" to curHome, "awayScore" to curAway, "updatedAt" to FieldValue.serverTimestamp()))
+                }
+
+                playerIdsToRead.forEach { pid ->
+                    val snap = playerSnaps[pid] ?: return@forEach
+                    if (!snap.exists()) return@forEach
+                    val dg = goalDeltas[pid] ?: 0L
+                    val dp = penDeltas[pid] ?: 0L
+                    val da = assistDeltas[pid] ?: 0L
+                    if (dg != 0L || dp != 0L || da != 0L) {
+                        val upd = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+                        if (dg != 0L) upd["goals"] = ((snap.getLong("goals") ?: 0L) + dg).coerceAtLeast(0L)
+                        if (dp != 0L) upd["penalties"] = ((snap.getLong("penalties") ?: 0L) + dp).coerceAtLeast(0L)
+                        if (da != 0L) upd["assists"] = ((snap.getLong("assists") ?: 0L) + da).coerceAtLeast(0L)
+                        tx.update(playersCol.document(pid), upd)
+                    }
+                }
+            }.await()
+
+            writeGlobalAudit(
+                action = "GOAL_CORRECTED",
+                entityType = "MATCH_EVENT",
+                entityId = oldEvent.id,
+                previousValue = "${oldType.label} ${oldEvent.minute}' · ${oldEvent.playerName.ifBlank { "Unlisted" }}",
+                newValue = "${newGoalType.label} $newMinute' · ${newScorerName.ifBlank { "Unlisted" }}",
+                reason = reason.trim()
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -716,7 +1236,7 @@ class AdminRepository(
         return try {
             requireUid()
             db.collection("users").document(targetUser.userId)
-                .update(mapOf("status" to newStatus, "updatedAt" to FieldValue.serverTimestamp())).await()
+                .update(mapOf("status" to newStatus, "accountStatus" to newStatus, "updatedAt" to FieldValue.serverTimestamp())).await()
             writeGlobalAudit("USER_STATUS_CHANGED", "USER", targetUser.userId, targetUser.status, newStatus, reason.ifBlank { "Account moderation" })
             Result.success(Unit)
         } catch (e: CancellationException) {
