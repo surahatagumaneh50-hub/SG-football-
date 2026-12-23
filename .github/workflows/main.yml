@@ -87,7 +87,8 @@ jobs:
           elif [ -f app/google-services.json ]; then
             echo "Found app/google-services.json in repository"
           else
-            echo "::warning::app/google-services.json is missing. APK will compile, but add GOOGLE_SERVICES_JSON as a GitHub Actions secret so Firebase Login and Firestore work inside the installed app."
+            echo "::error::Missing app/google-services.json! Add a GitHub Actions secret named GOOGLE_SERVICES_JSON (under Settings -> Secrets and variables -> Actions) with the contents of app/google-services.json so the APK opens with working Firebase login and Firestore."
+            exit 1
           fi
 
       - name: Build SG Football APK

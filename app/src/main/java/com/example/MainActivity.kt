@@ -6,18 +6,22 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +29,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -91,6 +96,7 @@ import com.example.viewmodel.CreatorViewModel
 import com.example.viewmodel.SgFootballViewModel
 import com.example.viewmodel.SuperAdminViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -119,24 +125,63 @@ fun SgFootballAppRoot() {
     val strings = remember(localPrefs.languageCode) { LocalizedStrings.forCode(localPrefs.languageCode) }
     val layoutDir = remember(localPrefs.languageCode) { LocalizedStrings.layoutDirection(localPrefs.languageCode) }
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val firebaseReady = remember(context) {
+        try {
+            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    var currentUser by remember(firebaseReady) {
+        mutableStateOf(if (firebaseReady) Firebase.auth.currentUser else null)
+    }
     var guestMode by remember { mutableStateOf(false) }
     val rootScope = rememberCoroutineScope()
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-            if (auth.currentUser != null) guestMode = false
+    if (firebaseReady) {
+        DisposableEffect(Unit) {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+                if (auth.currentUser != null) guestMode = false
+            }
+            Firebase.auth.addAuthStateListener(listener)
+            onDispose { Firebase.auth.removeAuthStateListener(listener) }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    val needsEmailVerification = isEmailVerificationRequired(currentUser)
+    val needsEmailVerification = if (firebaseReady) isEmailVerificationRequired(currentUser) else false
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
         SgFootballTheme(darkTheme = localPrefs.darkTheme) {
-            if ((currentUser == null && !guestMode) || needsEmailVerification) {
+            if (!firebaseReady && !guestMode) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "SG Football",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "This APK was built without Firebase configuration (app/google-services.json). Add GOOGLE_SERVICES_JSON as a GitHub Actions secret and rebuild the APK to enable login and live data.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        Button(onClick = { guestMode = true }) {
+                            Text("Open in Preview Mode")
+                        }
+                    }
+                }
+            } else if ((currentUser == null && !guestMode) || needsEmailVerification) {
                 AuthScreen(
                     strings = strings,
                     localPrefs = localPrefs,
@@ -145,7 +190,7 @@ fun SgFootballAppRoot() {
                     onSaveRememberMe = { rem, em ->
                         rootScope.launch { prefsManager.setRememberMeEmail(rem, em) }
                     },
-                    onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                    onAuthSuccess = { currentUser = if (firebaseReady) Firebase.auth.currentUser else null },
                     onContinueGuest = { guestMode = true }
                 )
             } else {
