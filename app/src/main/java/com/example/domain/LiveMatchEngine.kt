@@ -89,7 +89,8 @@ object LiveMatchEngine {
         val currentSnap = MatchClockEngine.computeSnapshot(match, nowMillis)
         val serverNow = com.google.firebase.firestore.FieldValue.serverTimestamp()
 
-        fun runningElapsedAtNow(): Long = currentSnap.elapsedSeconds.coerceAtLeast(0L)
+        val maxElapsedSeconds = 86_400L
+        fun runningElapsedAtNow(): Long = currentSnap.elapsedSeconds.coerceIn(0L, maxElapsedSeconds)
 
         return when (action) {
             MatchControlAction.START_MATCH -> {
@@ -145,7 +146,7 @@ object LiveMatchEngine {
                 if (status != MatchStatus.LIVE || !match.pausedFlag || !MatchClockEngine.isActivePlayingPhase(phase)) {
                     MatchTransitionResult(false, "Match must be paused in an active half to resume.")
                 } else {
-                    val savedSec = currentSnap.elapsedSeconds.coerceAtLeast(0L)
+                    val savedSec = currentSnap.elapsedSeconds.coerceIn(0L, maxElapsedSeconds)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
@@ -164,7 +165,7 @@ object LiveMatchEngine {
                     MatchTransitionResult(false, "Half-time can only be called during the 1st Half.")
                 } else {
                     val ht = "${match.homeScore}-${match.awayScore}"
-                    val savedSec = runningElapsedAtNow().coerceAtLeast(halfMin * 60L)
+                    val savedSec = runningElapsedAtNow().coerceIn((halfMin * 60L).coerceAtMost(maxElapsedSeconds), maxElapsedSeconds)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
@@ -229,7 +230,7 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.SECOND_HALF && phase != MatchPhase.FIRST_HALF) {
                     MatchTransitionResult(false, "Regular time ends from an active half.")
                 } else {
-                    val savedSec = runningElapsedAtNow().coerceAtLeast(regMin * 60L)
+                    val savedSec = runningElapsedAtNow().coerceIn((regMin * 60L).coerceAtMost(maxElapsedSeconds), maxElapsedSeconds)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
@@ -275,14 +276,14 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.EXTRA_TIME_1) {
                     MatchTransitionResult(false, "ET Half-time follows ET 1st Half.")
                 } else {
-                    val endEt1Sec = (regMin + 15) * 60L
-                    val savedSec = runningElapsedAtNow().coerceAtLeast(endEt1Sec)
+                    val endEt1Sec = ((regMin + 15) * 60L).coerceAtMost(maxElapsedSeconds)
+                    val savedSec = runningElapsedAtNow().coerceIn(endEt1Sec, maxElapsedSeconds)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "matchPhase" to MatchPhase.EXTRA_TIME_HT.name,
                             "currentPeriod" to MatchPhase.EXTRA_TIME_HT.name,
-                            "minute" to (regMin + 15).toLong(),
+                            "minute" to (regMin + 15).coerceIn(0, 150).toLong(),
                             "accumulatedElapsedSeconds" to savedSec,
                             "pausedAt" to serverNow,
                             "lastClockUpdateAt" to serverNow,
@@ -297,13 +298,13 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.EXTRA_TIME_HT) {
                     MatchTransitionResult(false, "ET 2nd half starts from ET Half-Time.")
                 } else {
-                    val startSec = (regMin + 15) * 60L
+                    val startSec = ((regMin + 15) * 60L).coerceAtMost(maxElapsedSeconds)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "matchPhase" to MatchPhase.EXTRA_TIME_2.name,
                             "currentPeriod" to MatchPhase.EXTRA_TIME_2.name,
-                            "minute" to (regMin + 15).toLong(),
+                            "minute" to (regMin + 15).coerceIn(0, 150).toLong(),
                             "stoppageTime" to 0L,
                             "stoppageTimeSeconds" to 0L,
                             "accumulatedElapsedSeconds" to startSec,
@@ -320,14 +321,14 @@ object LiveMatchEngine {
                 if (phase != MatchPhase.EXTRA_TIME_2 && phase != MatchPhase.EXTRA_TIME_1) {
                     MatchTransitionResult(false, "End Extra Time requires an active ET half.")
                 } else {
-                    val endEt2Sec = (regMin + 30) * 60L
-                    val savedSec = runningElapsedAtNow().coerceAtLeast(endEt2Sec)
+                    val endEt2Sec = ((regMin + 30) * 60L).coerceAtMost(maxElapsedSeconds)
+                    val savedSec = runningElapsedAtNow().coerceIn(endEt2Sec, maxElapsedSeconds)
                     MatchTransitionResult(
                         valid = true,
                         updates = mapOf(
                             "matchPhase" to MatchPhase.FULL_TIME.name,
                             "currentPeriod" to MatchPhase.FULL_TIME.name,
-                            "minute" to (regMin + 30).toLong(),
+                            "minute" to (regMin + 30).coerceIn(0, 150).toLong(),
                             "accumulatedElapsedSeconds" to savedSec,
                             "pausedAt" to serverNow,
                             "lastClockUpdateAt" to serverNow,
@@ -452,7 +453,7 @@ object LiveMatchEngine {
                         "matchPhase" to MatchPhase.SECOND_HALF.name,
                         "currentPeriod" to MatchPhase.SECOND_HALF.name,
                         "officialConfirmed" to false,
-                        "accumulatedElapsedSeconds" to runningElapsedAtNow().coerceAtLeast(halfMin * 60L),
+                        "accumulatedElapsedSeconds" to runningElapsedAtNow().coerceIn((halfMin * 60L).coerceAtMost(maxElapsedSeconds), maxElapsedSeconds),
                         "lastClockUpdateAt" to serverNow,
                         "pausedFlag" to true
                     )

@@ -336,9 +336,9 @@ class AdminRepository(
                     tx.set(
                         evRef,
                         mapOf(
-                            "ownerId" to tournament.ownerId,
-                            "memberUids" to tournament.memberUids,
-                            "visibility" to tournament.visibility,
+                            "ownerId" to fresh.ownerId.ifBlank { tournament.ownerId },
+                            "memberUids" to fresh.memberUids.ifEmpty { tournament.memberUids }.ifEmpty { listOf(uid) },
+                            "visibility" to fresh.visibility.ifBlank { tournament.visibility.ifBlank { "PUBLIC" } },
                             "matchId" to fresh.id,
                             "teamId" to "",
                             "teamName" to "",
@@ -368,6 +368,32 @@ class AdminRepository(
                 newValue = newSummary,
                 reason = reason.ifBlank { action.label }
             )
+            val transitionTitle = when (action) {
+                MatchControlAction.START_MATCH -> "KICKOFF: ${match.homeShort} vs ${match.awayShort}"
+                MatchControlAction.HALF_TIME -> "HALF-TIME: ${match.homeShort} ${match.homeScore}-${match.awayScore} ${match.awayShort}"
+                MatchControlAction.START_SECOND_HALF -> "2ND HALF: ${match.homeShort} ${match.homeScore}-${match.awayScore} ${match.awayShort}"
+                MatchControlAction.END_REGULAR_TIME -> "END OF 90': ${match.homeShort} ${match.homeScore}-${match.awayScore} ${match.awayShort}"
+                MatchControlAction.START_EXTRA_TIME -> "EXTRA TIME: ${match.homeShort} ${match.homeScore}-${match.awayScore} ${match.awayShort}"
+                MatchControlAction.START_SHOOTOUT -> "PENALTIES: ${match.homeShort} vs ${match.awayShort}"
+                MatchControlAction.CONFIRM_FULL_TIME -> "FULL-TIME: ${match.homeShort} ${match.homeScore}-${match.awayScore} ${match.awayShort}"
+                else -> ""
+            }
+            if (transitionTitle.isNotBlank()) {
+                val category = when (action) {
+                    MatchControlAction.START_MATCH -> "KICKOFF"
+                    MatchControlAction.HALF_TIME -> "HALF_TIME"
+                    MatchControlAction.CONFIRM_FULL_TIME -> "FULL_TIME"
+                    else -> "MATCH_START"
+                }
+                emitBroadcast(
+                    title = transitionTitle,
+                    body = "${tournament.name} · ${match.homeTeamName} vs ${match.awayTeamName} (${action.label})",
+                    category = category,
+                    audience = "TOURNAMENT_FOLLOWERS",
+                    targetId = tournament.id,
+                    uid = uid
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -674,6 +700,49 @@ class AdminRepository(
                 newValue = "${eventType.label} $minute' ${playerName.ifBlank { teamName }}",
                 reason = description.ifBlank { "Recorded via Live Control Center" }
             )
+            val broadcastInfo = when {
+                eventType.isGoal -> {
+                    val side = LiveMatchEngine.scoreSideForGoal(teamSide, eventType)
+                    val h = if (side == "HOME") match.homeScore + 1 else match.homeScore
+                    val a = if (side == "AWAY") match.awayScore + 1 else match.awayScore
+                    Triple(
+                        "GOAL! ${match.homeShort} $h-$a ${match.awayShort}",
+                        "$minute' ${eventType.label}: ${playerName.ifBlank { teamName }}${if (assistPlayerName.isNotBlank()) " (ast. $assistPlayerName)" else ""}",
+                        if (eventType == LiveEventType.PENALTY_GOAL) "PENALTY" else if (eventType == LiveEventType.OWN_GOAL) "OWN_GOAL" else "GOAL"
+                    )
+                }
+                eventType == LiveEventType.RED_CARD || eventType == LiveEventType.SECOND_YELLOW -> Triple(
+                    "RED CARD: ${match.homeShort} vs ${match.awayShort} ($minute')",
+                    "${eventType.label} for ${playerName.ifBlank { teamName }}. ${description.trim()}".trim(),
+                    eventType.name
+                )
+                eventType == LiveEventType.YELLOW_CARD -> Triple(
+                    "YELLOW CARD: ${match.homeShort} vs ${match.awayShort} ($minute')",
+                    "Booked: ${playerName.ifBlank { teamName }}.",
+                    "YELLOW_CARD"
+                )
+                eventType == LiveEventType.SUBSTITUTION -> Triple(
+                    "SUB: ${match.homeShort} vs ${match.awayShort} ($minute')",
+                    description.trim().ifBlank { "${playerName.ifBlank { teamName }} substitution." },
+                    "SUBSTITUTION"
+                )
+                eventType == LiveEventType.PENALTY_AWARDED -> Triple(
+                    "PENALTY! ${match.homeShort} vs ${match.awayShort} ($minute')",
+                    "Penalty awarded to ${teamName.ifBlank { teamSide }}.",
+                    "PENALTY"
+                )
+                else -> null
+            }
+            if (broadcastInfo != null) {
+                emitBroadcast(
+                    title = broadcastInfo.first,
+                    body = broadcastInfo.second,
+                    category = broadcastInfo.third,
+                    audience = "TOURNAMENT_FOLLOWERS",
+                    targetId = tournament.id,
+                    uid = uid
+                )
+            }
             Result.success(evRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -1600,6 +1669,30 @@ class AdminRepository(
             ).await()
         } catch (_: Exception) {
             // Audit log write failure should never crash main transaction
+        }
+    }
+
+    private suspend fun emitBroadcast(
+        title: String,
+        body: String,
+        category: String,
+        audience: String,
+        targetId: String,
+        uid: String
+    ) {
+        // Best-effort follower broadcast (rules restrict broadcast writes to platform admins)
+        runCatching {
+            db.collection("broadcastNotifications").document().set(
+                mapOf(
+                    "title" to title.trim().ifBlank { "SG Football" }.take(120),
+                    "body" to body.trim().ifBlank { title }.take(500),
+                    "category" to category.take(40),
+                    "audience" to audience,
+                    "targetId" to targetId.take(128),
+                    "createdBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
         }
     }
 }

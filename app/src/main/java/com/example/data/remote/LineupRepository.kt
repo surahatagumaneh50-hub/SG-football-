@@ -735,6 +735,22 @@ class LineupRepository(
                 )
             }.await()
 
+            // Best-effort follower broadcast notification (never blocks substitution for non-platform tournament owners)
+            runCatching {
+                val subBody = "${match.homeShort} vs ${match.awayShort} ($minLabel): #${playerOff.shirtNumber} ${playerOff.fullName} OFF → #${playerOn.shirtNumber} ${playerOn.fullName} ON (${reason.label})."
+                db.collection("broadcastNotifications").document().set(
+                    mapOf(
+                        "title" to "SUB ${match.homeShort} vs ${match.awayShort} ($minLabel)".take(120),
+                        "body" to subBody.take(500),
+                        "category" to "SUBSTITUTION",
+                        "audience" to "TOURNAMENT_FOLLOWERS",
+                        "targetId" to tournament.id,
+                        "createdBy" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
             Result.success(subRef.id)
         } catch (e: CancellationException) {
             throw e

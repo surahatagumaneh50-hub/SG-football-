@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,8 +27,19 @@ import com.example.data.model.TournamentTeamDoc
 import com.example.data.model.UserProfileDoc
 import com.example.data.model.CreatorProfileDoc
 import com.example.data.model.OrganizationDoc
+import com.example.data.model.PlatformAdDoc
+import com.example.data.model.PlatformRoleAssignmentDoc
+import com.example.data.model.PlatformRoleDoc
+import com.example.data.model.SgAdMediaType
+import com.example.data.model.SgAdPlacement
+import com.example.data.model.SgAdStatus
+import com.example.data.model.SgAdType
+import com.example.data.model.SgBannerSize
+import com.example.data.model.SystemPlatformRoles
 import com.example.data.remote.AdminRepository
+import com.example.data.remote.AdsRepository
 import com.example.data.remote.CreatorOrgRepository
+import com.example.data.remote.PlatformRoleRepository
 import com.example.data.remote.SgFootballRepository
 import com.example.domain.MatchControlAction
 import com.google.firebase.Firebase
@@ -53,7 +65,9 @@ sealed interface AdminAccessState {
         val role: PlatformAdminRole,
         val isPrimaryOwner: Boolean,
         val email: String,
-        val displayName: String
+        val displayName: String,
+        val assignedRoles: List<String> = emptyList(),
+        val effectivePermissions: Set<String> = emptySet()
     ) : AdminAccessState
     data class Denied(val message: String) : AdminAccessState
 }
@@ -63,7 +77,9 @@ class SuperAdminViewModel(
     private val adminRepo: AdminRepository?,
     private val sgRepo: SgFootballRepository?,
     private val creatorOrgRepo: CreatorOrgRepository? = null,
-    private val lineupRepo: com.example.data.remote.LineupRepository? = null
+    private val lineupRepo: com.example.data.remote.LineupRepository? = null,
+    private val platformRoleRepo: PlatformRoleRepository? = null,
+    private val adsRepo: AdsRepository? = null
 ) : ViewModel() {
 
     private val _accessState = MutableStateFlow<AdminAccessState>(AdminAccessState.Checking)
@@ -86,6 +102,9 @@ class SuperAdminViewModel(
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _uploadingAdMedia = MutableStateFlow(false)
+    val uploadingAdMedia: StateFlow<Boolean> = _uploadingAdMedia.asStateFlow()
 
     private val isAuthorizedFlow = MutableStateFlow(false)
     private val isSuperAdminFlow = MutableStateFlow(false)
@@ -110,6 +129,20 @@ class SuperAdminViewModel(
         .flatMapLatest { ok -> if (ok && adminRepo != null) adminRepo.observeAdminProfiles().safeList("adminProfiles") else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val platformRoles: StateFlow<List<PlatformRoleDoc>> = isAuthorizedFlow
+        .flatMapLatest { ok ->
+            if (ok && platformRoleRepo != null) platformRoleRepo.observePlatformRoles().safeList("platformRoles")
+            else flowOf(SystemPlatformRoles.all)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SystemPlatformRoles.all)
+
+    val roleAssignments: StateFlow<List<PlatformRoleAssignmentDoc>> = isAuthorizedFlow
+        .flatMapLatest { ok ->
+            if (ok && platformRoleRepo != null) platformRoleRepo.observeRoleAssignments().safeList("platformRoleAssignments")
+            else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val referees: StateFlow<List<RefereeDoc>> = isAuthorizedFlow
         .flatMapLatest { ok -> if (ok && adminRepo != null) adminRepo.observeReferees().safeList("referees") else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -124,6 +157,10 @@ class SuperAdminViewModel(
 
     val platformMedia: StateFlow<List<PlatformMediaDoc>> = isAuthorizedFlow
         .flatMapLatest { ok -> if (ok && adminRepo != null) adminRepo.observePlatformMedia().safeList("platformMedia") else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val platformAds: StateFlow<List<PlatformAdDoc>> = isAuthorizedFlow
+        .flatMapLatest { ok -> if (ok && adsRepo != null) adsRepo.observeAllAdsForAdmin().safeList("platformAds") else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val contentReports: StateFlow<List<ContentReportDoc>> = isAuthorizedFlow
@@ -221,26 +258,49 @@ class SuperAdminViewModel(
             val isOwner = adminRepo.isOwnerEmailSession()
             if (isOwner) {
                 adminRepo.ensureOwnerBootstrapProfile()
+                platformRoleRepo?.ensureSystemRolesSeeded()
                 isAuthorizedFlow.value = true
                 isSuperAdminFlow.value = true
                 _accessState.value = AdminAccessState.Authorized(
                     role = PlatformAdminRole.SUPER_ADMIN,
                     isPrimaryOwner = true,
                     email = user.email ?: PLATFORM_OWNER_EMAIL,
-                    displayName = user.displayName ?: "Platform Owner"
+                    displayName = user.displayName ?: "Platform Owner",
+                    assignedRoles = listOf("Super Admin"),
+                    effectivePermissions = setOf("ALL")
                 )
                 return@launch
             }
             val profile = adminRepo.fetchOwnAdminProfile()
-            if (profile != null && profile.status == "ACTIVE") {
-                val role = PlatformAdminRole.fromRaw(profile.role)
+            val myAssignments = platformRoleRepo?.fetchMyActiveAssignments().orEmpty()
+            if ((profile != null && profile.status == "ACTIVE") || myAssignments.isNotEmpty()) {
+                val topRoleId = SystemPlatformRoles.highestPriorityRoleId(myAssignments.map { it.roleId })
+                val role = topRoleId?.let { SystemPlatformRoles.toLegacyAdminRole(it) }
+                    ?: PlatformAdminRole.fromRaw(profile?.role)
+                val isSuper = role == PlatformAdminRole.SUPER_ADMIN ||
+                    myAssignments.any { it.roleId == SystemPlatformRoles.SUPER_ADMIN }
+                val roleNames = if (myAssignments.isNotEmpty()) {
+                    myAssignments.map { it.roleName }.distinct()
+                } else {
+                    listOf(role.title)
+                }
+                val perms = buildSet {
+                    profile?.permissions?.let { addAll(it) }
+                    myAssignments.forEach { a ->
+                        SystemPlatformRoles.all.firstOrNull { it.roleId == a.roleId }?.permissions?.let { addAll(it) }
+                    }
+                    if (isEmpty()) addAll(role.defaultPermissions)
+                }
+                if (isSuper) platformRoleRepo?.ensureSystemRolesSeeded()
                 isAuthorizedFlow.value = true
-                isSuperAdminFlow.value = role == PlatformAdminRole.SUPER_ADMIN
+                isSuperAdminFlow.value = isSuper
                 _accessState.value = AdminAccessState.Authorized(
                     role = role,
                     isPrimaryOwner = false,
-                    email = user.email ?: profile.email,
-                    displayName = user.displayName ?: profile.displayName
+                    email = user.email ?: profile?.email.orEmpty(),
+                    displayName = user.displayName ?: profile?.displayName.orEmpty(),
+                    assignedRoles = roleNames,
+                    effectivePermissions = perms
                 )
             } else {
                 isAuthorizedFlow.value = false
@@ -617,12 +677,63 @@ class SuperAdminViewModel(
         }
     }
 
+    fun generateNextSwissRound() {
+        val t = selectedTournament.value ?: return
+        val repo = sgRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.generateNextSwissRound(t, selectedTeams.value, selectedMatches.value)
+            _busy.value = false
+            res.onSuccess { c -> postMsg("Generated $c Swiss round pairings!") }
+                .onFailure { postMsg(it.message ?: "Swiss pairing failed") }
+        }
+    }
+
     fun scheduleMatch(home: TournamentTeamDoc, away: TournamentTeamDoc, roundName: String, matchday: Int, date: String, time: String, venue: String, ref: String) {
         val t = selectedTournament.value ?: return
         val repo = sgRepo ?: return
         viewModelScope.launch {
             val res = repo.createManualMatch(t, home, away, roundName, matchday, date, time, venue, ref)
             postMsg(if (res.isSuccess) "Match scheduled!" else res.exceptionOrNull()?.message ?: "Failed")
+        }
+    }
+
+    fun updateMatchDetails(
+        match: TournamentMatchDoc,
+        update: SgFootballRepository.MatchDetailsUpdate,
+        onSuccess: () -> Unit = {}
+    ) {
+        val t = selectedTournament.value ?: return
+        val repo = sgRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.updateMatchDetails(t, match, update)
+            _busy.value = false
+            res.onSuccess {
+                postMsg("Match details updated!")
+                onSuccess()
+            }.onFailure {
+                postMsg(it.message ?: "Failed to update match details")
+            }
+        }
+    }
+
+    fun deleteMatch(
+        match: TournamentMatchDoc,
+        onSuccess: () -> Unit = {}
+    ) {
+        val t = selectedTournament.value ?: return
+        val repo = sgRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.deleteMatch(t, match)
+            _busy.value = false
+            res.onSuccess {
+                postMsg("Match deleted")
+                onSuccess()
+            }.onFailure {
+                postMsg(it.message ?: "Failed to delete match")
+            }
         }
     }
 
@@ -680,6 +791,105 @@ class SuperAdminViewModel(
         }
     }
 
+    fun assignPlatformRoles(targetUser: UserProfileDoc, selectedRoles: List<PlatformRoleDoc>, reason: String) {
+        val repo = platformRoleRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.assignRolesToUser(
+                targetUser = targetUser,
+                selectedRoles = selectedRoles,
+                allAssignments = roleAssignments.value,
+                allRoles = platformRoles.value,
+                actorIsSuperAdmin = isSuperAdminFlow.value,
+                reason = reason
+            )
+            _busy.value = false
+            res.onSuccess { count ->
+                postMsg("Assigned $count role(s) to ${targetUser.fullName.ifBlank { targetUser.displayName }}!")
+            }.onFailure {
+                postMsg(it.message ?: "Role assignment failed")
+            }
+        }
+    }
+
+    fun replaceUserPlatformRoles(targetUser: UserProfileDoc, desiredRoles: List<PlatformRoleDoc>, reason: String) {
+        val repo = platformRoleRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.replaceUserRoles(
+                targetUser = targetUser,
+                desiredRoles = desiredRoles,
+                allAssignments = roleAssignments.value,
+                allRoles = platformRoles.value,
+                actorIsSuperAdmin = isSuperAdminFlow.value,
+                reason = reason
+            )
+            _busy.value = false
+            postMsg(if (res.isSuccess) "Updated platform roles for ${targetUser.fullName.ifBlank { targetUser.displayName }}" else res.exceptionOrNull()?.message ?: "Update failed")
+        }
+    }
+
+    fun removePlatformRole(targetUser: UserProfileDoc, assignment: PlatformRoleAssignmentDoc, reason: String) {
+        val repo = platformRoleRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.removeRoleFromUser(
+                targetUser = targetUser,
+                assignment = assignment,
+                allAssignments = roleAssignments.value,
+                allRoles = platformRoles.value,
+                actorIsSuperAdmin = isSuperAdminFlow.value,
+                reason = reason
+            )
+            _busy.value = false
+            postMsg(if (res.isSuccess) "Removed ${assignment.roleName} role" else res.exceptionOrNull()?.message ?: "Removal blocked")
+        }
+    }
+
+    fun setUserStatusWithReason(targetUser: UserProfileDoc, status: String, reason: String) {
+        val repo = platformRoleRepo
+        if (repo != null) {
+            viewModelScope.launch {
+                _busy.value = true
+                val res = repo.suspendOrReactivateUser(targetUser, status, reason)
+                _busy.value = false
+                postMsg(if (res.isSuccess) "Account marked $status" else res.exceptionOrNull()?.message ?: "Update failed")
+            }
+        } else {
+            setUserStatus(targetUser, status)
+        }
+    }
+
+    fun createCustomPlatformRole(name: String, description: String, permissions: List<String>, colorHex: String, readOnly: Boolean) {
+        val repo = platformRoleRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.createCustomRole(name, description, permissions, colorHex, readOnly)
+            _busy.value = false
+            postMsg(if (res.isSuccess) "Custom role '$name' created!" else res.exceptionOrNull()?.message ?: "Failed to create role")
+        }
+    }
+
+    fun updatePlatformRole(existing: PlatformRoleDoc, name: String, description: String, permissions: List<String>, colorHex: String, readOnly: Boolean) {
+        val repo = platformRoleRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.updateRole(existing, name, description, permissions, colorHex, readOnly)
+            _busy.value = false
+            postMsg(if (res.isSuccess) "Updated role '${name.ifBlank { existing.roleName }}'" else res.exceptionOrNull()?.message ?: "Update failed")
+        }
+    }
+
+    fun deleteCustomPlatformRole(role: PlatformRoleDoc) {
+        val repo = platformRoleRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.deleteCustomRole(role, roleAssignments.value)
+            _busy.value = false
+            postMsg(if (res.isSuccess) "Deleted role '${role.roleName}'" else res.exceptionOrNull()?.message ?: "Delete blocked")
+        }
+    }
+
     fun saveMedia(title: String, desc: String, type: String, cat: String, url: String, featured: Boolean) {
         val repo = adminRepo ?: return
         viewModelScope.launch {
@@ -701,6 +911,73 @@ class SuperAdminViewModel(
         viewModelScope.launch {
             val res = repo.savePlatformNews(title, summary, content, cat, status, featured)
             postMsg(if (res.isSuccess) "Article saved as $status!" else res.exceptionOrNull()?.message ?: "Failed")
+        }
+    }
+
+    fun uploadAdMedia(localUri: Uri, isVideo: Boolean, onUrl: (String) -> Unit) {
+        val repo = adsRepo ?: return postMsg("Ads storage unavailable.")
+        viewModelScope.launch {
+            _uploadingAdMedia.value = true
+            val res = repo.uploadAdMedia(localUri, isVideo)
+            _uploadingAdMedia.value = false
+            res.onSuccess { url ->
+                onUrl(url)
+                postMsg(if (isVideo) "Video uploaded!" else "Image uploaded!")
+            }.onFailure {
+                postMsg(it.message ?: "Upload failed")
+            }
+        }
+    }
+
+    fun savePlatformAd(
+        existing: PlatformAdDoc?,
+        title: String,
+        headline: String,
+        description: String,
+        advertiserName: String,
+        adType: SgAdType,
+        bannerSize: SgBannerSize,
+        customWidthDp: Int,
+        customHeightDp: Int,
+        mediaType: SgAdMediaType,
+        mediaUrl: String,
+        thumbnailUrl: String,
+        ctaText: String,
+        targetUrl: String,
+        placement: SgAdPlacement,
+        status: SgAdStatus,
+        priority: Int
+    ) {
+        val repo = adsRepo ?: return postMsg("Ads repository unavailable.")
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.saveAd(
+                existing, title, headline, description, advertiserName,
+                adType, bannerSize, customWidthDp, customHeightDp,
+                mediaType, mediaUrl, thumbnailUrl, ctaText, targetUrl,
+                placement, status, priority
+            )
+            _busy.value = false
+            postMsg(
+                if (res.isSuccess) if (existing == null) "Ad created & published!" else "Ad updated!"
+                else res.exceptionOrNull()?.message ?: "Failed to save ad"
+            )
+        }
+    }
+
+    fun setPlatformAdStatus(ad: PlatformAdDoc, status: SgAdStatus) {
+        val repo = adsRepo ?: return
+        viewModelScope.launch {
+            val res = repo.setAdStatus(ad, status)
+            postMsg(if (res.isSuccess) "Ad marked ${status.label}" else res.exceptionOrNull()?.message ?: "Failed")
+        }
+    }
+
+    fun deletePlatformAd(ad: PlatformAdDoc) {
+        val repo = adsRepo ?: return
+        viewModelScope.launch {
+            val res = repo.deleteAd(ad)
+            postMsg(if (res.isSuccess) "Ad deleted" else res.exceptionOrNull()?.message ?: "Failed")
         }
     }
 

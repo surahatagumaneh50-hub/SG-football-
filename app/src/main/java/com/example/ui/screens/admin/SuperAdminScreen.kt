@@ -60,7 +60,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AdminNavSection
+import com.example.data.model.AiFeaturePermissions
+import com.example.data.model.GlobalPlayerDoc
+import com.example.data.model.GlobalTeamDoc
 import com.example.data.model.PLATFORM_OWNER_EMAIL
+import com.example.data.model.PlatformAdminRole
+import com.example.data.model.PlatformPermissions
+import com.example.data.model.SystemPlatformRoles
+import com.example.ui.screens.admin.aistudio.AiActivityLogsSection
+import com.example.ui.screens.admin.aistudio.AiCreationsSection
+import com.example.ui.screens.admin.aistudio.AiPreviewTestingSection
+import com.example.ui.screens.admin.aistudio.AiPublishedFeaturesSection
+import com.example.ui.screens.admin.aistudio.AiSettingsSection
+import com.example.ui.screens.admin.aistudio.AiStudioWorkspaceSection
+import com.example.ui.screens.admin.aistudio.AiTemplatesSection
 import com.example.ui.theme.SgAccentBlue
 import com.example.ui.theme.SgBgMain
 import com.example.ui.theme.SgBgSecondary
@@ -71,8 +84,14 @@ import com.example.ui.theme.SgSecondaryBlue
 import com.example.ui.theme.SgSuccessGreen
 import com.example.ui.theme.SgTextMain
 import com.example.ui.theme.SgTextSecondary
+import com.example.ui.theme.SgWarningYellow
 import com.example.viewmodel.AdminAccessState
+import com.example.viewmodel.AiStudioViewModel
+import com.example.viewmodel.OnboardingViewModel
+import com.example.viewmodel.PredictionsViewModel
 import com.example.viewmodel.SuperAdminViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 /**
@@ -82,8 +101,16 @@ import kotlinx.coroutines.launch
 @Composable
 fun SuperAdminScreen(
     viewModel: SuperAdminViewModel,
+    aiStudioViewModel: AiStudioViewModel? = null,
+    predictionsViewModel: PredictionsViewModel? = null,
+    onboardingViewModel: OnboardingViewModel? = null,
+    globalTeams: List<GlobalTeamDoc> = emptyList(),
+    globalPlayers: List<GlobalPlayerDoc> = emptyList(),
     onExitAdmin: () -> Unit,
-    onRequestSignIn: () -> Unit
+    onRequestSignIn: () -> Unit,
+    onDeniedRedirect: () -> Unit = onExitAdmin,
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> }
 ) {
     BackHandler { onExitAdmin() }
 
@@ -108,10 +135,14 @@ fun SuperAdminScreen(
     val allOrganizations by viewModel.allOrganizations.collectAsStateWithLifecycle()
     val allCreators by viewModel.allCreators.collectAsStateWithLifecycle()
     val adminProfiles by viewModel.adminProfiles.collectAsStateWithLifecycle()
+    val platformRoles by viewModel.platformRoles.collectAsStateWithLifecycle()
+    val roleAssignments by viewModel.roleAssignments.collectAsStateWithLifecycle()
     val referees by viewModel.referees.collectAsStateWithLifecycle()
     val competitions by viewModel.competitions.collectAsStateWithLifecycle()
     val news by viewModel.platformNews.collectAsStateWithLifecycle()
     val media by viewModel.platformMedia.collectAsStateWithLifecycle()
+    val platformAds by viewModel.platformAds.collectAsStateWithLifecycle()
+    val uploadingAdMedia by viewModel.uploadingAdMedia.collectAsStateWithLifecycle()
     val reports by viewModel.contentReports.collectAsStateWithLifecycle()
     val broadcasts by viewModel.broadcasts.collectAsStateWithLifecycle()
     val apiConfigs by viewModel.apiConfigs.collectAsStateWithLifecycle()
@@ -129,6 +160,39 @@ fun SuperAdminScreen(
         }
     }
 
+    val aiSnack = aiStudioViewModel?.snackbar?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(aiSnack) {
+        if (aiSnack != null) {
+            snackbarHostState.showSnackbar(aiSnack)
+            aiStudioViewModel?.clearSnackbar()
+        }
+    }
+
+    val predSnack = predictionsViewModel?.snackbar?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(predSnack) {
+        if (predSnack != null) {
+            snackbarHostState.showSnackbar(predSnack)
+            predictionsViewModel?.clearSnackbar()
+        }
+    }
+
+    val dbCountries = onboardingViewModel?.adminCountries?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val dbBusy = onboardingViewModel?.busy?.collectAsStateWithLifecycle()?.value ?: false
+    val dbUploading = onboardingViewModel?.uploadingAsset?.collectAsStateWithLifecycle()?.value ?: false
+    val dbSnack = onboardingViewModel?.snackbar?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(dbSnack) {
+        if (dbSnack != null) {
+            snackbarHostState.showSnackbar(dbSnack)
+            onboardingViewModel?.clearSnackbar()
+        }
+    }
+
+    LaunchedEffect(access) {
+        val authorized = access is AdminAccessState.Authorized
+        aiStudioViewModel?.setAdminAccess(authorized)
+        onboardingViewModel?.setAdminAccess(authorized)
+    }
+
     when (val st = access) {
         is AdminAccessState.Checking -> {
             Box(Modifier.fillMaxSize().background(SgBgMain), contentAlignment = Alignment.Center) {
@@ -140,25 +204,26 @@ fun SuperAdminScreen(
             }
         }
         is AdminAccessState.Denied -> {
-            Box(Modifier.fillMaxSize().background(SgBgMain).padding(24.dp), contentAlignment = Alignment.Center) {
-                AdminCard(borderColor = SgLiveRed.copy(alpha = 0.55f)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = SgLiveRed, modifier = Modifier.size(44.dp))
-                        Spacer(Modifier.height(10.dp))
-                        Text("Protected Area: /admin", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = SgTextMain)
-                        Spacer(Modifier.height(6.dp))
-                        Text(st.message, style = MaterialTheme.typography.bodySmall, color = SgTextSecondary, textAlign = TextAlign.Center)
-                        Spacer(Modifier.height(14.dp))
-                        Button(onClick = onRequestSignIn, colors = ButtonDefaults.buttonColors(containerColor = SgPrimaryBlue, contentColor = Color(0xFF001423)), modifier = Modifier.fillMaxWidth()) {
-                            Text("Sign in with Google")
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedButton(onClick = onExitAdmin, modifier = Modifier.fillMaxWidth()) { Text("Back to SG Football") }
-                    }
-                }
+            LaunchedEffect(st) {
+                onDeniedRedirect()
+            }
+            Box(Modifier.fillMaxSize().background(SgBgMain), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = SgPrimaryBlue)
             }
         }
         is AdminAccessState.Authorized -> {
+            val isSuperAdmin = st.role == PlatformAdminRole.SUPER_ADMIN || st.isPrimaryOwner
+            val currentAdminUid = remember(st.email) { Firebase.auth.currentUser?.uid.orEmpty() }
+            val isAnalyticsOnly = !isSuperAdmin &&
+                PlatformPermissions.VIEW_ANALYTICS in st.effectivePermissions &&
+                PlatformPermissions.MANAGE_USERS !in st.effectivePermissions &&
+                PlatformPermissions.MANAGE_ROLES !in st.effectivePermissions &&
+                PlatformPermissions.MANAGE_TOURNAMENTS !in st.effectivePermissions &&
+                PlatformPermissions.MANAGE_MATCHES !in st.effectivePermissions &&
+                PlatformPermissions.LIVE_CONTROL !in st.effectivePermissions &&
+                PlatformPermissions.MANAGE_CONTENT !in st.effectivePermissions &&
+                PlatformPermissions.MANAGE_DATA !in st.effectivePermissions
+
             BoxWithConstraints(Modifier.fillMaxSize().background(SgBgMain)) {
                 val isDesktop = maxWidth >= 840.dp
 
@@ -184,9 +249,21 @@ fun SuperAdminScreen(
                                                 Spacer(Modifier.width(6.dp))
                                                 Text("SG Control Center", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = SgTextMain)
                                             }
-                                            Text("${st.role.title} · ${st.email.ifBlank { PLATFORM_OWNER_EMAIL }}", style = MaterialTheme.typography.labelSmall, color = SgSuccessGreen)
+                                            Text(
+                                                "${if (st.assignedRoles.isNotEmpty()) st.assignedRoles.joinToString(" · ") else st.role.title} · ${st.email.ifBlank { PLATFORM_OWNER_EMAIL }}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SgSuccessGreen,
+                                                maxLines = 1
+                                            )
                                         }
-                                        AdminStatusPill("/admin", SgPrimaryBlue)
+                                        AdminStatusPill(
+                                            when {
+                                                isSuperAdmin -> "SUPER"
+                                                isAnalyticsOnly -> "READ-ONLY"
+                                                else -> "ADMIN"
+                                            },
+                                            if (isAnalyticsOnly) SgWarningYellow else SgPrimaryBlue
+                                        )
                                     }
                                     Spacer(Modifier.height(6.dp))
                                     OutlinedTextField(
@@ -248,8 +325,11 @@ fun SuperAdminScreen(
                                 )
                                 AdminNavSection.MATCHES -> AdminMatchesSection(
                                     teams = teams, matches = matches,
+                                    isBusy = isBusy,
                                     onGenerateFixtures = viewModel::generateFixtures,
                                     onScheduleMatch = viewModel::scheduleMatch,
+                                    onUpdateMatchDetails = viewModel::updateMatchDetails,
+                                    onDeleteMatch = viewModel::deleteMatch,
                                     onOpenLive = { viewModel.selectMatch(it); viewModel.setSection(AdminNavSection.LIVE_CONTROL) }
                                 )
                                 AdminNavSection.GOALS_EVENTS -> AdminGoalsEventsSection(
@@ -271,18 +351,170 @@ fun SuperAdminScreen(
                                     onDelete = viewModel::deleteTournament
                                 )
                                 AdminNavSection.COMPETITIONS -> AdminCompetitionsSection(competitions, viewModel::saveCompetition)
-                                AdminNavSection.TEAMS -> AdminTeamsSection(teams, viewModel::addTeam)
-                                AdminNavSection.PLAYERS -> AdminPlayersSection(teams, players, viewModel::addPlayer, viewModel::correctPlayerStats)
+                                AdminNavSection.TEAMS -> AdminTeamsSection(teams, viewModel::addTeam, onOpenTeam)
+                                AdminNavSection.PLAYERS -> AdminPlayersSection(teams, players, viewModel::addPlayer, viewModel::correctPlayerStats, onOpenPlayer)
+                                AdminNavSection.DB_OVERVIEW -> AdminDbOverviewSection(
+                                    countries = dbCountries,
+                                    globalTeams = globalTeams,
+                                    globalPlayers = globalPlayers,
+                                    auditLogs = auditLogs,
+                                    onNavigate = viewModel::setSection
+                                )
+                                AdminNavSection.DB_COUNTRIES -> onboardingViewModel?.let { ovm ->
+                                    AdminCountriesSection(
+                                        countries = dbCountries,
+                                        globalTeams = globalTeams,
+                                        globalPlayers = globalPlayers,
+                                        isBusy = dbBusy,
+                                        isUploading = dbUploading,
+                                        onUploadAsset = ovm::uploadAsset,
+                                        onSaveCountry = { draft, onSaved -> ovm.saveCountry(draft, onSaved) },
+                                        onSetStatus = ovm::setCountryStatus,
+                                        onDeleteCountry = { c -> ovm.deleteCountry(c, globalTeams, globalPlayers) }
+                                    )
+                                } ?: Text("Database service unavailable.", color = SgTextSecondary)
+                                AdminNavSection.DB_TEAMS -> onboardingViewModel?.let { ovm ->
+                                    AdminTeamsRegistrySection(
+                                        countries = dbCountries,
+                                        teams = globalTeams,
+                                        players = globalPlayers,
+                                        isBusy = dbBusy,
+                                        isUploading = dbUploading,
+                                        onUploadAsset = ovm::uploadAsset,
+                                        onSaveTeam = { draft, onSaved -> ovm.saveTeam(draft, globalTeams, onSaved) },
+                                        onSetTeamStatus = ovm::setTeamStatus,
+                                        onOpenTeam = onOpenTeam
+                                    )
+                                } ?: Text("Database service unavailable.", color = SgTextSecondary)
+                                AdminNavSection.DB_PLAYERS -> onboardingViewModel?.let { ovm ->
+                                    AdminPlayersRegistrySection(
+                                        countries = dbCountries,
+                                        teams = globalTeams,
+                                        players = globalPlayers,
+                                        isBusy = dbBusy,
+                                        isUploading = dbUploading,
+                                        onUploadAsset = ovm::uploadAsset,
+                                        onSavePlayer = { draft, existing, onSaved -> ovm.savePlayer(draft, existing, onSaved) },
+                                        onSetPlayerStatus = ovm::setPlayerStatus,
+                                        onOpenPlayer = onOpenPlayer
+                                    )
+                                } ?: Text("Database service unavailable.", color = SgTextSecondary)
                                 AdminNavSection.REFEREES -> AdminRefereesSection(referees, viewModel::saveReferee)
                                 AdminNavSection.STANDINGS -> AdminStandingsSection(selectedTournament, teams, matches)
                                 AdminNavSection.STATISTICS -> AdminStatisticsSection(players)
-                                AdminNavSection.USERS -> AdminUsersSection(users, searchQuery, viewModel::setUserStatus)
+                                AdminNavSection.FIXTURE_GENERATOR -> AdminFixtureGeneratorSection(
+                                    tournament = selectedTournament,
+                                    teams = teams,
+                                    matches = matches,
+                                    isBusy = isBusy,
+                                    onGenerateFixtures = viewModel::generateFixtures,
+                                    onGenerateNextSwissRound = viewModel::generateNextSwissRound,
+                                    onOpenMatchInLiveControl = { m ->
+                                        viewModel.selectMatch(m.id)
+                                        viewModel.setSection(AdminNavSection.LIVE_CONTROL)
+                                    }
+                                )
+                                AdminNavSection.PREDICTION_MANAGEMENT -> predictionsViewModel?.let { pvm ->
+                                    AdminPredictionsSection(
+                                        predictionsVm = pvm,
+                                        matches = matches,
+                                        tournamentId = selectedTournament?.id.orEmpty()
+                                    )
+                                } ?: Text("Prediction service unavailable.", color = SgTextSecondary)
+                                AdminNavSection.USERS_ROLES,
+                                AdminNavSection.USERS -> AdminUsersRolesSection(
+                                    users = users,
+                                    platformRoles = platformRoles,
+                                    roleAssignments = roleAssignments,
+                                    organizations = allOrganizations,
+                                    tournaments = tournaments,
+                                    auditLogs = auditLogs,
+                                    globalSearch = searchQuery,
+                                    currentAdminUid = currentAdminUid,
+                                    isSuperAdmin = isSuperAdmin,
+                                    effectivePermissions = st.effectivePermissions,
+                                    onAssignRoles = viewModel::assignPlatformRoles,
+                                    onReplaceRoles = viewModel::replaceUserPlatformRoles,
+                                    onRemoveRole = viewModel::removePlatformRole,
+                                    onSetUserStatus = viewModel::setUserStatusWithReason,
+                                    onCreateRole = viewModel::createCustomPlatformRole,
+                                    onUpdateRole = viewModel::updatePlatformRole,
+                                    onDeleteRole = viewModel::deleteCustomPlatformRole
+                                )
                                 AdminNavSection.ORGANIZATIONS -> AdminOrganizationsSection(allOrganizations, allCreators, tournaments, searchQuery, viewModel::setOrganizationStatus)
-                                AdminNavSection.TOURNAMENT_ADMINS -> AdminRolesSection(adminProfiles, st.isPrimaryOwner, viewModel::saveAdminRole)
+                                AdminNavSection.TOURNAMENT_ADMINS -> AdminRolesSection(adminProfiles, isSuperAdmin, viewModel::saveAdminRole)
                                 AdminNavSection.MEDIA_CENTER -> AdminMediaCenterSection(media, viewModel::saveMedia, viewModel::moderateMedia)
                                 AdminNavSection.NEWS_ARTICLES -> AdminNewsSection(news, viewModel::publishNews)
+                                AdminNavSection.ADS_MANAGER -> AdminAdsSection(
+                                    ads = platformAds,
+                                    isBusy = isBusy,
+                                    isUploadingMedia = uploadingAdMedia,
+                                    onUploadMedia = viewModel::uploadAdMedia,
+                                    onSaveAd = viewModel::savePlatformAd,
+                                    onSetStatus = viewModel::setPlatformAdStatus,
+                                    onDeleteAd = viewModel::deletePlatformAd
+                                )
                                 AdminNavSection.NOTIFICATIONS -> AdminNotificationsSection(broadcasts, viewModel::sendBroadcast)
                                 AdminNavSection.REPORTS -> AdminReportsSection(reports, viewModel::resolveReport)
+                                AdminNavSection.AI_BUILDER -> aiStudioViewModel?.let { aiVm ->
+                                    AiStudioWorkspaceSection(
+                                        aiVm = aiVm,
+                                        matches = matches,
+                                        canPublish = AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.PUBLISH),
+                                        canEdit = AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.EDIT) ||
+                                            AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.CREATE)
+                                    )
+                                }
+                                AdminNavSection.AI_CREATIONS -> aiStudioViewModel?.let { aiVm ->
+                                    AiCreationsSection(
+                                        aiVm = aiVm,
+                                        canEdit = AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.EDIT),
+                                        canPublish = AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.PUBLISH),
+                                        canDisable = AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.DISABLE),
+                                        canDelete = AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.DELETE),
+                                        onOpenInBuilder = { f ->
+                                            aiVm.openExistingFeature(f)
+                                            viewModel.setSection(AdminNavSection.AI_BUILDER)
+                                        },
+                                        onOpenPreviewTest = { f ->
+                                            aiVm.openExistingFeature(f)
+                                            viewModel.setSection(AdminNavSection.AI_PREVIEW_TEST)
+                                        }
+                                    )
+                                }
+                                AdminNavSection.AI_TEMPLATES -> aiStudioViewModel?.let { aiVm ->
+                                    AiTemplatesSection(
+                                        onUseTemplate = { tpl ->
+                                            aiVm.applyTemplate(tpl)
+                                            viewModel.setSection(AdminNavSection.AI_BUILDER)
+                                        }
+                                    )
+                                }
+                                AdminNavSection.AI_PREVIEW_TEST -> aiStudioViewModel?.let { aiVm ->
+                                    AiPreviewTestingSection(
+                                        aiVm = aiVm,
+                                        canPublish = AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.PUBLISH)
+                                    )
+                                }
+                                AdminNavSection.AI_PUBLISHED -> aiStudioViewModel?.let { aiVm ->
+                                    AiPublishedFeaturesSection(
+                                        aiVm = aiVm,
+                                        canDisable = AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.DISABLE),
+                                        onOpenInBuilder = { f ->
+                                            aiVm.openExistingFeature(f)
+                                            viewModel.setSection(AdminNavSection.AI_BUILDER)
+                                        }
+                                    )
+                                }
+                                AdminNavSection.AI_SETTINGS -> aiStudioViewModel?.let { aiVm ->
+                                    AiSettingsSection(
+                                        aiVm = aiVm,
+                                        canManage = AiFeaturePermissions.has(isSuperAdmin, st.effectivePermissions, AiFeaturePermissions.MANAGE_SETTINGS)
+                                    )
+                                }
+                                AdminNavSection.AI_ACTIVITY_LOGS -> aiStudioViewModel?.let { aiVm ->
+                                    AiActivityLogsSection(aiVm = aiVm)
+                                }
                                 AdminNavSection.FOOTBALL_API -> AdminApiControlSection(apiConfigs, viewModel::saveApiConfig)
                                 AdminNavSection.AUDIT_LOGS -> AdminAuditLogsSection(auditLogs)
                                 AdminNavSection.PLATFORM_SETTINGS -> AdminSettingsSection(settings, viewModel::savePlatformSettings)
@@ -293,7 +525,14 @@ fun SuperAdminScreen(
 
                 if (isDesktop) {
                     Row(Modifier.fillMaxSize()) {
-                        AdminSidebarContent(section = section, onSelect = viewModel::setSection, modifier = Modifier.width(240.dp).fillMaxHeight())
+                        AdminSidebarContent(
+                            role = st.role,
+                            isSuperAdmin = isSuperAdmin,
+                            effectivePermissions = st.effectivePermissions,
+                            section = section,
+                            onSelect = viewModel::setSection,
+                            modifier = Modifier.width(240.dp).fillMaxHeight()
+                        )
                         Box(Modifier.weight(1f).fillMaxHeight()) { contentBody() }
                     }
                 } else {
@@ -302,6 +541,9 @@ fun SuperAdminScreen(
                         drawerContent = {
                             ModalDrawerSheet(drawerContainerColor = SgBgSecondary) {
                                 AdminSidebarContent(
+                                    role = st.role,
+                                    isSuperAdmin = isSuperAdmin,
+                                    effectivePermissions = st.effectivePermissions,
                                     section = section,
                                     onSelect = {
                                         viewModel.setSection(it)
@@ -322,16 +564,28 @@ fun SuperAdminScreen(
 
 @Composable
 private fun AdminSidebarContent(
+    role: PlatformAdminRole,
+    isSuperAdmin: Boolean,
+    effectivePermissions: Set<String>,
     section: AdminNavSection,
     onSelect: (AdminNavSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val grouped = remember { AdminNavSection.entries.groupBy { it.group } }
+    val grouped = remember(isSuperAdmin, effectivePermissions) {
+        AdminNavSection.entries
+            .filter { SystemPlatformRoles.canAccessNavSection(it, isSuperAdmin, effectivePermissions) }
+            .groupBy { it.group }
+    }
+    val controlLabel = when {
+        isSuperAdmin -> "SUPER ADMIN CONTROL"
+        role == PlatformAdminRole.PLATFORM_ADMIN -> "PLATFORM ADMIN CONTROL"
+        else -> "${role.title.uppercase()} CONTROL"
+    }
     Surface(modifier = modifier, color = SgBgSecondary, border = BorderStroke(1.dp, SgBorder)) {
         LazyColumn(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item {
                 Text("SG FOOTBALL", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = SgPrimaryBlue, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                Text("SUPER ADMIN CONTROL", style = MaterialTheme.typography.labelSmall, color = SgTextSecondary, modifier = Modifier.padding(horizontal = 8.dp))
+                Text(controlLabel, style = MaterialTheme.typography.labelSmall, color = SgTextSecondary, modifier = Modifier.padding(horizontal = 8.dp))
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = SgBorder)
             }
             grouped.forEach { (groupName, itemsList) ->

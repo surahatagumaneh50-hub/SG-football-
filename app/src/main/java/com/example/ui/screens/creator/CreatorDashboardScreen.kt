@@ -65,10 +65,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CreatorProfileDoc
+import com.example.data.model.GlobalPlayerDoc
+import com.example.data.model.GlobalTeamDoc
 import com.example.data.model.OrganizationDoc
 import com.example.data.model.OrganizationType
 import com.example.data.model.TournamentDoc
 import com.example.data.model.TournamentFormat
+import com.example.ui.components.PlayerPortraitAvatar
+import com.example.ui.components.TeamLogoCircle
 import com.example.ui.screens.admin.AdminBarChart
 import com.example.ui.screens.admin.AdminCard
 import com.example.ui.screens.admin.AdminKpiCard
@@ -103,7 +107,11 @@ fun CreatorDashboardScreen(
     onOpenMembers: () -> Unit,
     onOpenPublicOrgPage: (OrganizationDoc) -> Unit,
     onUpdateOrg: (String, Map<String, Any>) -> Unit,
-    onRequestVerification: (String) -> Unit
+    onRequestVerification: (String) -> Unit,
+    globalTeams: List<GlobalTeamDoc> = emptyList(),
+    globalPlayers: List<GlobalPlayerDoc> = emptyList(),
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onBack)
     val tabs = listOf("Overview", "My Tournaments", "Analytics", "Org Settings")
@@ -292,6 +300,55 @@ fun CreatorDashboardScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
                                 pair.forEach { (label, icon, act) ->
                                     DashboardActionTile(label, icon, Modifier.weight(1f), act)
+                                }
+                            }
+                        }
+                    }
+                    if (globalTeams.isNotEmpty() || globalPlayers.isNotEmpty()) {
+                        item {
+                            Text("Clubs & Players", style = MaterialTheme.typography.titleMedium, color = SgPrimaryBlue)
+                            Spacer(Modifier.height(6.dp))
+                            if (globalTeams.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    globalTeams.take(8).forEach { tm ->
+                                        Surface(
+                                            onClick = { onOpenTeam(tm.id, tm.name) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = SgBgSecondary,
+                                            border = BorderStroke(1.dp, SgBorder)
+                                        ) {
+                                            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                TeamLogoCircle(tm.name, tm.shortName, tm.logoUrl, tm.primaryColorHex, size = 28.dp, borderWidth = 1.dp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(tm.name, style = MaterialTheme.typography.labelLarge, color = SgTextMain)
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            if (globalPlayers.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    globalPlayers.take(8).forEach { gp ->
+                                        Surface(
+                                            onClick = { onOpenPlayer(gp.id, gp.fullName) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = SgBgSecondary,
+                                            border = BorderStroke(1.dp, SgBorder)
+                                        ) {
+                                            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                PlayerPortraitAvatar(gp.fullName, gp.photoUrl, gp.shirtNumber, size = 28.dp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(gp.fullName, style = MaterialTheme.typography.labelLarge, color = SgTextMain)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

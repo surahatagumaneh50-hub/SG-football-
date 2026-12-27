@@ -56,6 +56,69 @@ service cloud.firestore {
              (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function isAdsManager() {
+      return isPlatformSuperAdmin() || (
+        hasActiveAdminProfile() && (
+          get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'PLATFORM_ADMIN'] ||
+          ('permissions' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data &&
+           ('ALL' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+            'MANAGE_ADS' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+            'MANAGE_CONTENT' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions))
+        )
+      );
+    }
+
+    function isPredictionManager() {
+      return isPlatformSuperAdmin() || (
+        hasActiveAdminProfile() && (
+          get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'PLATFORM_ADMIN'] ||
+          ('permissions' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data &&
+           ('ALL' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+            'MANAGE_PREDICTIONS' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+            'MANAGE_TOURNAMENTS' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+            'MANAGE_CONTENT' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions))
+        )
+      );
+    }
+
+    function isDatabaseManager() {
+      return isPlatformSuperAdmin() || (
+        hasActiveAdminProfile() && (
+          get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'PLATFORM_ADMIN'] ||
+          ('permissions' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data &&
+           ('ALL' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+            'MANAGE_DATA' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+            'MANAGE_TEAMS' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+            'MANAGE_PLAYERS' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+            'MANAGE_COMPETITIONS' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions))
+        )
+      );
+    }
+
+    function hasAiPermission(permKey) {
+      return isPlatformSuperAdmin() || (
+        hasActiveAdminProfile() &&
+        'permissions' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data && (
+          'ALL' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+          permKey in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions
+        )
+      );
+    }
+
+    function canViewAiFeatures() {
+      return isPlatformSuperAdmin() || (
+        hasActiveAdminProfile() &&
+        'permissions' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data && (
+          'ALL' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+          'ai_features.view' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+          'ai_features.create' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+          'ai_features.edit' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+          'ai_features.test' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+          'ai_features.publish' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions
+        )
+      );
+    }
+
     function isOptString(data, key, maxLen) {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -85,7 +148,9 @@ service cloud.firestore {
     }
 
     function canManageSharedDoc(data) {
-      return data.ownerId == request.auth.uid || (request.auth.uid in data.memberUids) || isAdmin();
+      return isAdmin() ||
+             ('ownerId' in data && data.ownerId == request.auth.uid) ||
+             ('memberUids' in data && request.auth.uid in data.memberUids);
     }
 
     // --- Validation Blueprints ---
@@ -118,7 +183,7 @@ service cloud.firestore {
 
     function isValidAdminProfile(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
-             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             isOptString(data, 'email', 160) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              data.role in ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'TOURNAMENT_OWNER', 'TOURNAMENT_ADMIN', 'COMPETITION_MANAGER', 'MATCH_OPERATOR', 'REFEREE', 'STATISTICIAN', 'TEAM_MANAGER', 'MEDIA_MANAGER'] &&
              data.status in ['ACTIVE', 'SUSPENDED', 'INVITED'] &&
@@ -126,6 +191,32 @@ service cloud.firestore {
              isOptStringList(data, 'permissions', 40) &&
              isOptString(data, 'notes', 500) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPlatformRole(data) {
+      return data.roleId is string && data.roleId.size() >= 2 && data.roleId.size() <= 64 &&
+             data.roleName is string && data.roleName.size() >= 2 && data.roleName.size() <= 60 &&
+             isOptString(data, 'description', 400) &&
+             data.permissions is list && data.permissions.size() >= 1 && data.permissions.size() <= 40 &&
+             data.isSystemRole is bool &&
+             isOptString(data, 'badgeColorHex', 12) &&
+             isOptBool(data, 'readOnly') &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoleAssignment(data) {
+      return data.assignmentId is string && data.assignmentId.size() >= 3 && data.assignmentId.size() <= 128 &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isOptString(data, 'userDisplayName', 80) &&
+             isOptString(data, 'userEmail', 160) &&
+             data.roleId is string && data.roleId.size() >= 2 && data.roleId.size() <= 64 &&
+             data.roleName is string && data.roleName.size() >= 2 && data.roleName.size() <= 80 &&
+             data.assignedBy is string && data.assignedBy == request.auth.uid &&
+             isOptString(data, 'assignedByName', 80) &&
+             data.status in ['ACTIVE', 'REMOVED'] &&
+             data.assignedAt is timestamp && data.assignedAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -279,8 +370,8 @@ service cloud.firestore {
     }
 
     function isValidMatchUpdate(data, old) {
-      return data.ownerId == old.ownerId &&
-             data.createdAt == old.createdAt &&
+      return (!('ownerId' in old) || data.ownerId == old.ownerId) &&
+             (!('createdAt' in old) || data.createdAt == old.createdAt) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
              data.status in ['SCHEDULED', 'LIVE', 'FINISHED', 'POSTPONED', 'CANCELLED', 'ABANDONED'] &&
              (!('matchPhase' in data) || data.matchPhase in ['NOT_STARTED', 'FIRST_HALF', 'HALF_TIME', 'SECOND_HALF', 'EXTRA_TIME_1', 'EXTRA_TIME_HT', 'EXTRA_TIME_2', 'PENALTY_SHOOTOUT', 'FULL_TIME', 'POSTPONED', 'ABANDONED', 'CANCELLED']) &&
@@ -289,7 +380,9 @@ service cloud.firestore {
              (!('minute' in data) || (data.minute is int && data.minute >= 0 && data.minute <= 150)) &&
              (!('stoppageTime' in data) || (data.stoppageTime is int && data.stoppageTime >= 0 && data.stoppageTime <= 30)) &&
              (!('stoppageTimeSeconds' in data) || (data.stoppageTimeSeconds is int && data.stoppageTimeSeconds >= 0 && data.stoppageTimeSeconds <= 3600)) &&
-             (!('accumulatedElapsedSeconds' in data) || (data.accumulatedElapsedSeconds is int && data.accumulatedElapsedSeconds >= 0 && data.accumulatedElapsedSeconds <= 86400)) &&
+             (!('accumulatedElapsedSeconds' in data) ||
+              (data.accumulatedElapsedSeconds is int && data.accumulatedElapsedSeconds >= 0 && data.accumulatedElapsedSeconds <= 86400) ||
+              ('accumulatedElapsedSeconds' in old && data.accumulatedElapsedSeconds == old.accumulatedElapsedSeconds)) &&
              (!('regulationDurationMinutes' in data) || (data.regulationDurationMinutes is int && data.regulationDurationMinutes >= 20 && data.regulationDurationMinutes <= 180)) &&
              (!('shootoutHomeScore' in data) || (data.shootoutHomeScore is int && data.shootoutHomeScore >= 0 && data.shootoutHomeScore <= 50)) &&
              (!('shootoutAwayScore' in data) || (data.shootoutAwayScore is int && data.shootoutAwayScore >= 0 && data.shootoutAwayScore <= 50)) &&
@@ -432,7 +525,22 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // --- Global Teams Registry (Reusable across tournaments; owner/admin protected) ---
+    // --- Global Teams Registry (Reusable across tournaments; owner/manager/admin protected) ---
+    function canManageGlobalTeam(teamData) {
+      return isSignedIn() && (
+        teamData.ownerId == request.auth.uid ||
+        ('managerUid' in teamData && teamData.managerUid == request.auth.uid) ||
+        ('managerUids' in teamData && request.auth.uid in teamData.managerUids) ||
+        isAdmin()
+      );
+    }
+
+    function canManageGlobalTeamById(teamId) {
+      return isSignedIn() && isValidId(teamId) &&
+             exists(/databases/$(database)/documents/teams/$(teamId)) &&
+             canManageGlobalTeam(get(/databases/$(database)/documents/teams/$(teamId)).data);
+    }
+
     match /teams/{teamId} {
       allow get, list: if isSignedIn();
       allow create: if isSignedIn() && isValidId(teamId) &&
@@ -440,23 +548,58 @@ service cloud.firestore {
                        incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 80 &&
                        incoming().shortName is string && incoming().shortName.size() >= 2 && incoming().shortName.size() <= 8 &&
                        isOptString(incoming(), 'managerUid', 128) &&
+                       isOptStringList(incoming(), 'managerUids', 20) &&
                        isOptString(incoming(), 'managerName', 80) &&
-                       isOptString(incoming(), 'logoUrl', 500) &&
+                       isOptString(incoming(), 'nickname', 60) &&
+                       isOptString(incoming(), 'logoUrl', 600) &&
+                       isOptString(incoming(), 'coverImageUrl', 600) &&
+                       isOptString(incoming(), 'coverUrl', 600) &&
                        isOptString(incoming(), 'country', 60) &&
+                       isOptString(incoming(), 'countryId', 128) &&
                        isOptString(incoming(), 'city', 80) &&
-                       isOptString(incoming(), 'description', 600) &&
+                       isOptString(incoming(), 'createdBy', 128) &&
+                       isOptInt(incoming(), 'foundedYear', 0, 2100) &&
+                       (!('teamType' in incoming()) || incoming().teamType in ['CLUB', 'NATIONAL_TEAM']) &&
+                       (!('category' in incoming()) || incoming().category in ['SENIOR', 'YOUTH', 'WOMENS', 'ACADEMY', 'FUTSAL', 'VETERANS', 'AMATEUR', 'CLUB', 'NATIONAL_TEAM']) &&
+                       (!('status' in incoming()) || incoming().status in ['ACTIVE', 'INACTIVE', 'SUSPENDED']) &&
+                       (!('verified' in incoming()) || incoming().verified == false || isAdmin()) &&
+                       isOptString(incoming(), 'description', 1000) &&
+                       isOptString(incoming(), 'clubHistory', 3000) &&
+                       isOptString(incoming(), 'website', 240) &&
+                       isOptString(incoming(), 'socialLinks', 500) &&
                        isOptString(incoming(), 'email', 160) &&
                        isOptString(incoming(), 'contact', 80) &&
-                       isOptString(incoming(), 'stadium', 100) &&
+                       isOptString(incoming(), 'stadium', 120) &&
+                       isOptStringList(incoming(), 'achievements', 30) &&
+                       isOptStringList(incoming(), 'followerUids', 500) &&
+                       isOptInt(incoming(), 'followerCount', 0, 10000000) &&
                        isOptString(incoming(), 'primaryColorHex', 12) &&
                        isOptString(incoming(), 'secondaryColorHex', 12) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow update: if isSignedIn() && isValidId(teamId) &&
-                       (existing().ownerId == request.auth.uid || ('managerUid' in existing() && existing().managerUid == request.auth.uid) || isAdmin()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         (canManageGlobalTeam(existing()) &&
+                          (!('verified' in incoming()) || incoming().verified == existing().verified || isAdmin()) &&
+                          isOptString(incoming(), 'nickname', 60) &&
+                          isOptString(incoming(), 'logoUrl', 600) &&
+                          isOptString(incoming(), 'coverImageUrl', 600) &&
+                          isOptString(incoming(), 'coverUrl', 600) &&
+                          isOptString(incoming(), 'countryId', 128) &&
+                          isOptString(incoming(), 'description', 1000) &&
+                          isOptString(incoming(), 'clubHistory', 3000) &&
+                          isOptString(incoming(), 'website', 240) &&
+                          isOptString(incoming(), 'socialLinks', 500) &&
+                          isOptInt(incoming(), 'foundedYear', 0, 2100) &&
+                          (!('teamType' in incoming()) || incoming().teamType in ['CLUB', 'NATIONAL_TEAM']) &&
+                          (!('category' in incoming()) || incoming().category in ['SENIOR', 'YOUTH', 'WOMENS', 'ACADEMY', 'FUTSAL', 'VETERANS', 'AMATEUR', 'CLUB', 'NATIONAL_TEAM']) &&
+                          (!('status' in incoming()) || incoming().status in ['ACTIVE', 'INACTIVE', 'SUSPENDED'])) ||
+                         // Any signed-in user may follow/unfollow a team (only follower fields)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['followerUids', 'followerCount', 'updatedAt']) &&
+                          isOptInt(incoming(), 'followerCount', 0, 10000000))
+                       );
       allow delete: if isSignedIn() && isValidId(teamId) && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
@@ -466,43 +609,177 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(playerId) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 80 &&
-                       incoming().position in ['GK', 'DEF', 'MID', 'FWD'] &&
+                       incoming().position in ['GK', 'DEF', 'MID', 'FWD', 'RB', 'LB', 'CB', 'RWB', 'LWB', 'CDM', 'CM', 'CAM', 'RM', 'LM', 'RW', 'LW', 'ST', 'CF', 'SS'] &&
+                       isOptString(incoming(), 'primaryPosition', 16) &&
+                       isOptString(incoming(), 'secondaryPosition', 16) &&
+                       isOptStringList(incoming(), 'secondaryPositions', 10) &&
                        incoming().shirtNumber is int && incoming().shirtNumber >= 1 && incoming().shirtNumber <= 99 &&
                        isOptString(incoming(), 'teamId', 128) &&
+                       isOptString(incoming(), 'currentTeamId', 128) &&
                        isOptString(incoming(), 'teamName', 80) &&
-                       isOptString(incoming(), 'photoUrl', 500) &&
+                       isOptString(incoming(), 'photoUrl', 600) &&
                        isOptString(incoming(), 'nationality', 60) &&
+                       isOptString(incoming(), 'nationalityCountryId', 128) &&
+                       isOptString(incoming(), 'createdBy', 128) &&
                        isOptString(incoming(), 'dateOfBirth', 24) &&
-                       isOptInt(incoming(), 'age', 10, 65) &&
-                       isOptString(incoming(), 'bio', 600) &&
+                       isOptInt(incoming(), 'age', 5, 80) &&
+                       isOptInt(incoming(), 'heightCm', 0, 240) &&
+                       (!('preferredFoot' in incoming()) || incoming().preferredFoot in ['RIGHT', 'LEFT', 'BOTH']) &&
+                       (!('status' in incoming()) || incoming().status in ['ACTIVE', 'INACTIVE', 'PENDING', 'INJURED', 'SUSPENDED', 'LOANED', 'FREE_AGENT', 'RETIRED']) &&
+                       isOptString(incoming(), 'bio', 2000) &&
+                       isOptString(incoming(), 'biography', 2000) &&
+                       isOptString(incoming(), 'socialLinks', 500) &&
+                       isOptStringList(incoming(), 'achievements', 30) &&
+                       isOptStringList(incoming(), 'previousTeams', 30) &&
                        isOptInt(incoming(), 'careerAppearances', 0, 5000) &&
+                       isOptInt(incoming(), 'careerStarts', 0, 5000) &&
+                       isOptInt(incoming(), 'careerMinutesPlayed', 0, 500000) &&
                        isOptInt(incoming(), 'careerGoals', 0, 5000) &&
                        isOptInt(incoming(), 'careerAssists', 0, 5000) &&
+                       isOptInt(incoming(), 'careerPenaltyGoals', 0, 2000) &&
+                       isOptInt(incoming(), 'careerFreeKickGoals', 0, 1000) &&
                        isOptInt(incoming(), 'careerYellowCards', 0, 1000) &&
                        isOptInt(incoming(), 'careerRedCards', 0, 500) &&
+                       isOptInt(incoming(), 'careerCleanSheets', 0, 2000) &&
+                       isOptInt(incoming(), 'careerSaves', 0, 20000) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow update: if isSignedIn() && isValidId(playerId) &&
-                       (existing().ownerId == request.auth.uid || isAdmin()) &&
+                       (existing().ownerId == request.auth.uid ||
+                        ('teamId' in existing() && existing().teamId.size() > 0 && canManageGlobalTeamById(existing().teamId)) ||
+                        isAdmin() ||
+                        isDatabaseManager()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
+                       incoming().position in ['GK', 'DEF', 'MID', 'FWD', 'RB', 'LB', 'CB', 'RWB', 'LWB', 'CDM', 'CM', 'CAM', 'RM', 'LM', 'RW', 'LW', 'ST', 'CF', 'SS'] &&
+                       isOptString(incoming(), 'primaryPosition', 16) &&
+                       isOptString(incoming(), 'secondaryPosition', 16) &&
+                       isOptStringList(incoming(), 'secondaryPositions', 10) &&
+                       isOptString(incoming(), 'currentTeamId', 128) &&
+                       isOptString(incoming(), 'nationalityCountryId', 128) &&
+                       isOptString(incoming(), 'photoUrl', 600) &&
+                       isOptString(incoming(), 'bio', 2000) &&
+                       isOptString(incoming(), 'biography', 2000) &&
+                       isOptString(incoming(), 'socialLinks', 500) &&
+                       isOptInt(incoming(), 'heightCm', 0, 240) &&
+                       (!('preferredFoot' in incoming()) || incoming().preferredFoot in ['RIGHT', 'LEFT', 'BOTH']) &&
+                       (!('status' in incoming()) || incoming().status in ['ACTIVE', 'INACTIVE', 'PENDING', 'INJURED', 'SUSPENDED', 'LOANED', 'FREE_AGENT', 'RETIRED']) &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow delete: if isSignedIn() && isValidId(playerId) && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
-    // --- Team-Player Links (Connects global teams and global players without duplicates) ---
+    // --- Team-Player Links (Connects global teams and global players; preserves past spells) ---
     match /teamPlayers/{linkId} {
       allow get, list: if isSignedIn();
       allow create, update: if isSignedIn() && isValidId(linkId) &&
-                               (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                               (incoming().ownerId == request.auth.uid ||
+                                canManageGlobalTeamById(incoming().teamId) ||
+                                isAdmin()) &&
                                incoming().teamId is string && incoming().teamId.size() >= 1 && incoming().teamId.size() <= 128 &&
                                incoming().playerId is string && incoming().playerId.size() >= 1 && incoming().playerId.size() <= 128 &&
+                               isOptString(incoming(), 'teamName', 80) &&
                                isOptString(incoming(), 'playerName', 80) &&
+                               isOptString(incoming(), 'photoUrl', 600) &&
+                               isOptString(incoming(), 'nationality', 60) &&
                                isOptInt(incoming(), 'shirtNumber', 0, 99) &&
                                isOptString(incoming(), 'position', 16) &&
+                               isOptStringList(incoming(), 'secondaryPositions', 10) &&
+                               isOptString(incoming(), 'squadRole', 24) &&
+                               isOptBool(incoming(), 'isCaptain') &&
+                               isOptBool(incoming(), 'isViceCaptain') &&
                                isOptBool(incoming(), 'active') &&
+                               isOptString(incoming(), 'joinedDate', 32) &&
+                               isOptString(incoming(), 'leftDate', 32) &&
                                incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow delete: if isSignedIn() && isValidId(linkId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(linkId) &&
+                       (existing().ownerId == request.auth.uid ||
+                        canManageGlobalTeamById(existing().teamId) ||
+                        isAdmin());
+    }
+
+    // --- Immutable Player Transfers History ---
+    match /playerTransfers/{transferId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(transferId) &&
+                       incoming().playerId is string && incoming().playerId.size() >= 1 && incoming().playerId.size() <= 128 &&
+                       incoming().toTeamId is string && incoming().toTeamId.size() >= 1 && incoming().toTeamId.size() <= 128 &&
+                       incoming().authorizedBy == request.auth.uid &&
+                       (isAdmin() ||
+                        (incoming().fromTeamId.size() > 0 && canManageGlobalTeamById(incoming().fromTeamId)) ||
+                        canManageGlobalTeamById(incoming().toTeamId)) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if false;
+      allow delete: if isPlatformSuperAdmin() && isValidId(transferId);
+    }
+
+    // --- Scoped Player Statistics (Tournament / Season / Team / Career) ---
+    match /playerStatistics/{statId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(statId) &&
+                               (incoming().ownerId == request.auth.uid ||
+                                (incoming().teamId.size() > 0 && canManageGlobalTeamById(incoming().teamId)) ||
+                                isAdmin()) &&
+                               incoming().playerId is string && incoming().playerId.size() >= 1 && incoming().playerId.size() <= 128 &&
+                               incoming().scopeType in ['CAREER', 'SEASON', 'TOURNAMENT', 'TEAM'] &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(statId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Scoped Team Statistics (Season / Tournament / Career) ---
+    match /teamStatistics/{statId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(statId) &&
+                               (incoming().ownerId == request.auth.uid ||
+                                canManageGlobalTeamById(incoming().teamId) ||
+                                isAdmin()) &&
+                               incoming().teamId is string && incoming().teamId.size() >= 1 && incoming().teamId.size() <= 128 &&
+                               incoming().scopeType in ['CAREER', 'SEASON', 'TOURNAMENT', 'TEAM'] &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(statId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Team Media Gallery ---
+    match /teamMedia/{mediaId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(mediaId) &&
+                       (incoming().ownerId == request.auth.uid ||
+                        canManageGlobalTeamById(incoming().entityId) ||
+                        isAdmin()) &&
+                       incoming().entityId is string && incoming().entityId.size() >= 1 && incoming().entityId.size() <= 128 &&
+                       incoming().mediaType in ['PHOTO', 'VIDEO'] &&
+                       incoming().mediaUrl is string && incoming().mediaUrl.matches('^https://.*') &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(mediaId) &&
+                       (existing().ownerId == request.auth.uid ||
+                        canManageGlobalTeamById(existing().entityId) ||
+                        isAdmin());
+    }
+
+    // --- Player Media Gallery ---
+    match /playerMedia/{mediaId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(mediaId) &&
+                       (incoming().ownerId == request.auth.uid || isAdmin() ||
+                        ('managerUids' in incoming() && request.auth.uid in incoming().managerUids)) &&
+                       incoming().entityId is string && incoming().entityId.size() >= 1 && incoming().entityId.size() <= 128 &&
+                       incoming().mediaType in ['PHOTO', 'VIDEO'] &&
+                       incoming().mediaUrl is string && incoming().mediaUrl.matches('^https://.*') &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(mediaId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Immutable Team/Player Profile Edit Audit Logs ---
+    match /profileAuditLogs/{logId} {
+      allow get, list: if isSignedIn() && (isAdmin() || resource.data.actorUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(logId) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().entityType in ['TEAM', 'PLAYER', 'TRANSFER', 'SQUAD'] &&
+                       incoming().entityId is string && incoming().entityId.size() >= 1 && incoming().entityId.size() <= 128 &&
+                       incoming().changedFields is string && incoming().changedFields.size() <= 500 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update, delete: if false;
     }
 
     // --- Match Lineups (Per-match, per-team formation, captaincy, sub rules, publish state) ---
@@ -789,13 +1066,52 @@ service cloud.firestore {
       allow create: if isPlatformSuperAdmin() && isValidId(adminUid) &&
                        isValidAdminProfile(incoming()) &&
                        incoming().uid == adminUid &&
-                       (incoming().role != 'SUPER_ADMIN' || isPlatformOwnerEmail());
+                       (adminUid != request.auth.uid || isPlatformOwnerEmail()) &&
+                       (incoming().role != 'SUPER_ADMIN' || isPlatformSuperAdmin());
       allow update: if isPlatformSuperAdmin() && isValidId(adminUid) &&
                        isValidAdminProfile(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       (incoming().role != 'SUPER_ADMIN' || existing().role == 'SUPER_ADMIN' || isPlatformOwnerEmail());
-      allow delete: if isPlatformOwnerEmail() && isValidId(adminUid);
+                       adminUid != request.auth.uid &&
+                       (incoming().role != 'SUPER_ADMIN' || existing().role == 'SUPER_ADMIN' || isPlatformSuperAdmin());
+      allow delete: if isPlatformOwnerEmail() && isValidId(adminUid) && adminUid != request.auth.uid;
+    }
+
+    // --- Platform Roles Catalog (System + Custom Roles; Super Admin managed) ---
+    match /platformRoles/{roleId} {
+      allow get, list: if isSignedIn() && isAdmin();
+      allow create: if isPlatformSuperAdmin() && isValidId(roleId) &&
+                       isValidPlatformRole(incoming()) &&
+                       incoming().roleId == roleId;
+      allow update: if isPlatformSuperAdmin() && isValidId(roleId) &&
+                       isValidPlatformRole(incoming()) &&
+                       incoming().roleId == existing().roleId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (!existing().isSystemRole || incoming().isSystemRole == true);
+      allow delete: if isPlatformSuperAdmin() && isValidId(roleId) &&
+                       existing().isSystemRole == false;
+    }
+
+    // --- Platform Role Assignments (Multi-role RBAC; strictly separate from org/tournament roles) ---
+    match /platformRoleAssignments/{assignmentId} {
+      allow get: if isSignedIn() && isValidId(assignmentId) &&
+                    (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isPlatformSuperAdmin() && isValidId(assignmentId) &&
+                       isValidRoleAssignment(incoming()) &&
+                       incoming().assignmentId == assignmentId &&
+                       incoming().userId != request.auth.uid &&
+                       (incoming().roleId != 'SUPER_ADMIN' || isPlatformSuperAdmin());
+      allow update: if isPlatformSuperAdmin() && isValidId(assignmentId) &&
+                       isValidRoleAssignment(incoming()) &&
+                       incoming().assignmentId == existing().assignmentId &&
+                       incoming().userId == existing().userId &&
+                       incoming().roleId == existing().roleId &&
+                       incoming().assignedAt == existing().assignedAt &&
+                       existing().userId != request.auth.uid;
+      allow delete: if isPlatformOwnerEmail() && isValidId(assignmentId) &&
+                       existing().userId != request.auth.uid;
     }
 
     // --- Global Referees Registry ---
@@ -866,6 +1182,53 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().status in ['PENDING', 'APPROVED', 'REJECTED'];
       allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    // --- Self-Hosted Platform Ads (Managed by Super Admin & Platform Admin) ---
+    function isValidPlatformAd(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             isOptString(data, 'headline', 120) &&
+             isOptString(data, 'description', 400) &&
+             isOptString(data, 'advertiserName', 80) &&
+             data.adType in ['BANNER', 'ADAPTIVE_BANNER', 'LARGE_BANNER', 'MEDIUM_RECTANGLE', 'NATIVE', 'COLLAPSIBLE_BANNER', 'INTERSTITIAL', 'REWARDED_VIDEO', 'APP_OPEN'] &&
+             data.bannerSize in ['STANDARD_320x50', 'LARGE_320x100', 'MEDIUM_RECT_300x250', 'FULL_BANNER_468x60', 'LEADERBOARD_728x90', 'ADAPTIVE_FULL', 'NATIVE_CARD', 'FULLSCREEN', 'CUSTOM'] &&
+             isOptInt(data, 'customWidthDp', 100, 1200) &&
+             isOptInt(data, 'customHeightDp', 40, 600) &&
+             data.mediaType in ['IMAGE', 'VIDEO'] &&
+             (!('mediaUrl' in data) || data.mediaUrl == '' || (data.mediaUrl is string && data.mediaUrl.matches('^https://.*') && data.mediaUrl.size() <= 600)) &&
+             (!('thumbnailUrl' in data) || data.thumbnailUrl == '' || (data.thumbnailUrl is string && data.thumbnailUrl.matches('^https://.*') && data.thumbnailUrl.size() <= 600)) &&
+             isOptString(data, 'ctaText', 40) &&
+             (!('targetUrl' in data) || data.targetUrl == '' || (data.targetUrl is string && data.targetUrl.matches('^https://.*') && data.targetUrl.size() <= 600)) &&
+             data.placement in ['ALL', 'HOME', 'MATCHES', 'TOURNAMENTS', 'NEWS', 'LIVE_TV'] &&
+             data.status in ['ACTIVE', 'PAUSED', 'DRAFT', 'ARCHIVED'] &&
+             isOptInt(data, 'priority', 1, 100) &&
+             isOptInt(data, 'impressions', 0, 1000000000) &&
+             isOptInt(data, 'clicks', 0, 1000000000) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /platformAds/{adId} {
+      allow get, list: if resource.data.status == 'ACTIVE' || isAdmin();
+      allow create: if isAdsManager() && isValidId(adId) &&
+                       isValidPlatformAd(incoming()) &&
+                       incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(adId) && (
+                       (isAdsManager() &&
+                        isValidPlatformAd(incoming()) &&
+                        incoming().createdBy == existing().createdBy &&
+                        incoming().createdAt == existing().createdAt) ||
+                       (isSignedIn() &&
+                        existing().status == 'ACTIVE' &&
+                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                          (incoming().diff(existing()).affectedKeys().hasOnly(['impressions', 'updatedAt']) &&
+                           incoming().impressions == existing().impressions + 1) ||
+                          (incoming().diff(existing()).affectedKeys().hasOnly(['clicks', 'updatedAt']) &&
+                           incoming().clicks == existing().clicks + 1)
+                        ))
+                     );
+      allow delete: if isAdsManager() && isValidId(adId);
     }
 
     // --- Content Reports & Moderation ---
@@ -1176,6 +1539,203 @@ service cloud.firestore {
                          incoming().ownerId == get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.ownerId;
         allow update, delete: if false;
       }
+    }
+
+    // --- AI Feature Builder (AI Studio) ---
+    match /aiFeatures/{featureId} {
+      allow get, list: if isSignedIn() && (
+        canViewAiFeatures() ||
+        resource.data.status == 'PUBLISHED'
+      );
+      allow create: if isValidId(featureId) &&
+                       hasAiPermission('ai_features.create') &&
+                       incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                       incoming().featureType in ['DESIGN', 'FOOTBALL', 'TOURNAMENT', 'MATCH', 'PLATFORM', 'SPECIAL_MATCH_THEME'] &&
+                       incoming().status in ['DRAFT', 'GENERATING', 'TESTING', 'READY_FOR_REVIEW', 'PUBLISHED', 'DISABLED', 'ARCHIVED'] &&
+                       (incoming().status != 'PUBLISHED' || hasAiPermission('ai_features.publish')) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().generatedFiles is string && incoming().generatedFiles.size() <= 60000 &&
+                       incoming().version is int && incoming().version >= 1 && incoming().version <= 1000 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isValidId(featureId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                       incoming().featureType in ['DESIGN', 'FOOTBALL', 'TOURNAMENT', 'MATCH', 'PLATFORM', 'SPECIAL_MATCH_THEME'] &&
+                       incoming().status in ['DRAFT', 'GENERATING', 'TESTING', 'READY_FOR_REVIEW', 'PUBLISHED', 'DISABLED', 'ARCHIVED'] &&
+                       incoming().generatedFiles is string && incoming().generatedFiles.size() <= 60000 &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         (incoming().status == 'PUBLISHED' && hasAiPermission('ai_features.publish')) ||
+                         (incoming().status == 'DISABLED' && hasAiPermission('ai_features.disable')) ||
+                         (incoming().status == 'ARCHIVED' && hasAiPermission('ai_features.delete')) ||
+                         (incoming().status in ['DRAFT', 'GENERATING', 'TESTING', 'READY_FOR_REVIEW'] &&
+                          (hasAiPermission('ai_features.edit') || hasAiPermission('ai_features.test')))
+                       );
+      allow delete: if isValidId(featureId) && hasAiPermission('ai_features.delete');
+    }
+
+    match /aiFeatureVersions/{versionId} {
+      allow get, list: if isSignedIn() && canViewAiFeatures();
+      allow create: if isValidId(versionId) &&
+                       (hasAiPermission('ai_features.create') || hasAiPermission('ai_features.edit') || hasAiPermission('ai_features.publish')) &&
+                       incoming().featureId is string && incoming().featureId.size() >= 1 && incoming().featureId.size() <= 128 &&
+                       incoming().versionNumber is int && incoming().versionNumber >= 1 && incoming().versionNumber <= 1000 &&
+                       incoming().sourceSnapshot is string && incoming().sourceSnapshot.size() <= 60000 &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if false;
+      allow delete: if isValidId(versionId) && hasAiPermission('ai_features.delete');
+    }
+
+    match /aiFeatureLogs/{logId} {
+      allow get, list: if isSignedIn() && canViewAiFeatures();
+      allow create: if isValidId(logId) &&
+                       canViewAiFeatures() &&
+                       incoming().performedBy == request.auth.uid &&
+                       incoming().action is string && incoming().action.size() >= 2 && incoming().action.size() <= 40 &&
+                       incoming().result in ['SUCCESS', 'FAILED', 'WARNING'] &&
+                       incoming().timestamp is timestamp && incoming().timestamp <= request.time;
+      allow update, delete: if false;
+    }
+
+    match /aiStudioSettings/{settingsId} {
+      allow get, list: if isSignedIn() && canViewAiFeatures();
+      allow create, update: if isValidId(settingsId) &&
+                               hasAiPermission('ai_features.manage_settings') &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    // --- Match Predictions (Non-gambling Entertainment) & Player Rating Overrides ---
+    match /predictions/{predictionId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(predictionId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().matchId is string && incoming().matchId.size() >= 1 && incoming().matchId.size() <= 200 &&
+                       incoming().outcome in ['HOME_WIN', 'DRAW', 'AWAY_WIN'] &&
+                       incoming().predictedHomeScore is int && incoming().predictedHomeScore >= 0 && incoming().predictedHomeScore <= 30 &&
+                       incoming().predictedAwayScore is int && incoming().predictedAwayScore >= 0 && incoming().predictedAwayScore <= 30 &&
+                       incoming().locked == false &&
+                       incoming().pointsAwarded == 0 &&
+                       incoming().calculationStatus == 'PENDING' &&
+                       incoming().submittedAt is timestamp && incoming().submittedAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() && isValidId(predictionId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().matchId == existing().matchId &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         // Owner can edit only before kickoff lock and cannot alter scoring/version fields
+                         (existing().userId == request.auth.uid &&
+                          existing().locked == false &&
+                          incoming().locked == false &&
+                          incoming().pointsAwarded == existing().pointsAwarded &&
+                          incoming().calculationVersion == existing().calculationVersion &&
+                          incoming().calculationStatus == existing().calculationStatus &&
+                          incoming().outcome in ['HOME_WIN', 'DRAW', 'AWAY_WIN'] &&
+                          incoming().predictedHomeScore is int && incoming().predictedHomeScore >= 0 && incoming().predictedHomeScore <= 30 &&
+                          incoming().predictedAwayScore is int && incoming().predictedAwayScore >= 0 && incoming().predictedAwayScore <= 30) ||
+                         // Prediction managers may ONLY lock and score — never alter a user's submitted picks
+                         (isPredictionManager() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'pointsAwarded', 'outcomeHit', 'exactScoreHit',
+                            'calculationStatus', 'calculationVersion',
+                            'locked', 'lockedAt', 'updatedAt'
+                          ]))
+                       );
+      allow delete: if isSignedIn() && isValidId(predictionId) && (
+                       (existing().userId == request.auth.uid && existing().locked == false) ||
+                       isPlatformSuperAdmin()
+                     );
+    }
+
+    match /predictionResults/{resultId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(resultId) &&
+                               isPredictionManager() &&
+                               incoming().matchId is string && incoming().matchId.size() >= 1 &&
+                               incoming().points is int && incoming().points >= 0 && incoming().points <= 100 &&
+                               incoming().calculatedAt is timestamp && incoming().calculatedAt <= request.time;
+      allow delete: if isPlatformSuperAdmin();
+    }
+
+    match /predictionSettings/{settingsId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(settingsId) &&
+                               isPredictionManager() &&
+                               incoming().exactScorePoints is int && incoming().exactScorePoints >= 0 && incoming().exactScorePoints <= 50 &&
+                               incoming().correctOutcomePoints is int && incoming().correctOutcomePoints >= 0 && incoming().correctOutcomePoints <= 50 &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    match /predictionLogs/{logId} {
+      allow get, list: if isSignedIn() && isPredictionManager();
+      allow create: if isSignedIn() && isValidId(logId) &&
+                       isPredictionManager() &&
+                       incoming().performedBy == request.auth.uid &&
+                       incoming().matchId is string && incoming().matchId.size() >= 1 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    match /playerRatingOverrides/{overrideId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(overrideId) &&
+                               isAdmin() &&
+                               incoming().rating is number && incoming().rating >= 1.0 && incoming().rating <= 10.0 &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isPlatformSuperAdmin();
+    }
+
+    // --- Global Countries Registry (Super Admin & Database Managers only for writes) ---
+    function isValidCountry(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             isOptString(data, 'countryId', 128) &&
+             isOptString(data, 'officialName', 120) &&
+             data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 4 &&
+             isOptString(data, 'fifaCode', 4) &&
+             (!('flagUrl' in data) || data.flagUrl == '' || (data.flagUrl is string && data.flagUrl.matches('^https://.*') && data.flagUrl.size() <= 600)) &&
+             (!('associationLogoUrl' in data) || data.associationLogoUrl == '' || (data.associationLogoUrl is string && data.associationLogoUrl.matches('^https://.*') && data.associationLogoUrl.size() <= 600)) &&
+             data.status in ['ACTIVE', 'INACTIVE'] &&
+             isOptString(data, 'createdBy', 128) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /countries/{countryId} {
+      allow get, list: if isSignedIn() && (resource.data.status == 'ACTIVE' || isDatabaseManager());
+      allow create: if isDatabaseManager() && isValidId(countryId) &&
+                       isValidCountry(incoming()) &&
+                       incoming().createdBy == request.auth.uid;
+      allow update: if isDatabaseManager() && isValidId(countryId) &&
+                       isValidCountry(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isDatabaseManager() && isValidId(countryId);
+    }
+
+    // --- User Onboarding & Favourites Preferences (Owner-isolated; max 3 countries enforced) ---
+    function isValidUserPreferences(data, uid) {
+      return data.userId is string && data.userId == uid &&
+             data.favoriteCountryIds is list && data.favoriteCountryIds.size() <= 3 &&
+             data.favoriteTeamIds is list && data.favoriteTeamIds.size() <= 100 &&
+             data.favoritePlayerIds is list && data.favoritePlayerIds.size() <= 200 &&
+             data.onboardingCompleted is bool &&
+             isOptBool(data, 'onboardingSkipped') &&
+             isOptInt(data, 'onboardingStep', 0, 4) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             data.keys().hasOnly([
+               'userId', 'favoriteCountryIds', 'favoriteTeamIds', 'favoritePlayerIds',
+               'onboardingCompleted', 'onboardingSkipped', 'onboardingStep', 'updatedAt'
+             ]);
+    }
+
+    match /userPreferences/{userId} {
+      allow get: if (isOwner(userId) || isPlatformSuperAdmin()) && isValidId(userId);
+      allow list: if isPlatformSuperAdmin();
+      allow create, update: if isOwner(userId) && isValidId(userId) &&
+                               isValidUserPreferences(incoming(), userId);
+      allow delete: if (isOwner(userId) || isPlatformSuperAdmin()) && isValidId(userId);
     }
   }
 }

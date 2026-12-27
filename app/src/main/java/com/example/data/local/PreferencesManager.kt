@@ -16,10 +16,14 @@ private val Context.sgPrefsDataStore: DataStore<Preferences> by preferencesDataS
 data class LocalAppPreferences(
     val languageCode: String = "en",
     val darkTheme: Boolean = true,
+    val notificationsEnabled: Boolean = false,
     val notifyGoals: Boolean = true,
     val notifyKickoff: Boolean = true,
     val notifyCards: Boolean = true,
-    val notifyNews: Boolean = false,
+    val notifySubstitutions: Boolean = true,
+    val notifyTournaments: Boolean = true,
+    val notifyNews: Boolean = true,
+    val seenBroadcastIds: Set<String> = emptySet(),
     val reminderMatchIds: Set<String> = emptySet(),
     val favoriteTeamIds: Set<String> = setOf("rm", "mci"),
     val favoriteLeagueIds: Set<String> = setOf("ucl", "pl", "laliga"),
@@ -31,10 +35,14 @@ class PreferencesManager(private val context: Context) {
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language_code")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
+        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val NOTIFY_GOALS = booleanPreferencesKey("notify_goals")
         val NOTIFY_KICKOFF = booleanPreferencesKey("notify_kickoff")
         val NOTIFY_CARDS = booleanPreferencesKey("notify_cards")
+        val NOTIFY_SUBSTITUTIONS = booleanPreferencesKey("notify_substitutions")
+        val NOTIFY_TOURNAMENTS = booleanPreferencesKey("notify_tournaments")
         val NOTIFY_NEWS = booleanPreferencesKey("notify_news")
+        val SEEN_BROADCAST_IDS = stringSetPreferencesKey("seen_broadcast_ids")
         val REMINDER_MATCHES = stringSetPreferencesKey("reminder_match_ids")
         val FAVORITE_TEAMS = stringSetPreferencesKey("favorite_team_ids")
         val FAVORITE_LEAGUES = stringSetPreferencesKey("favorite_league_ids")
@@ -46,10 +54,14 @@ class PreferencesManager(private val context: Context) {
         LocalAppPreferences(
             languageCode = prefs[Keys.LANGUAGE] ?: "en",
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
+            notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: false,
             notifyGoals = prefs[Keys.NOTIFY_GOALS] ?: true,
             notifyKickoff = prefs[Keys.NOTIFY_KICKOFF] ?: true,
             notifyCards = prefs[Keys.NOTIFY_CARDS] ?: true,
-            notifyNews = prefs[Keys.NOTIFY_NEWS] ?: false,
+            notifySubstitutions = prefs[Keys.NOTIFY_SUBSTITUTIONS] ?: true,
+            notifyTournaments = prefs[Keys.NOTIFY_TOURNAMENTS] ?: true,
+            notifyNews = prefs[Keys.NOTIFY_NEWS] ?: true,
+            seenBroadcastIds = prefs[Keys.SEEN_BROADCAST_IDS] ?: emptySet(),
             reminderMatchIds = prefs[Keys.REMINDER_MATCHES] ?: emptySet(),
             favoriteTeamIds = prefs[Keys.FAVORITE_TEAMS] ?: setOf("rm", "mci"),
             favoriteLeagueIds = prefs[Keys.FAVORITE_LEAGUES] ?: setOf("ucl", "pl", "laliga"),
@@ -66,14 +78,31 @@ class PreferencesManager(private val context: Context) {
         context.sgPrefsDataStore.edit { it[Keys.DARK_THEME] = enabled }
     }
 
+    suspend fun setNotificationsEnabled(enabled: Boolean) {
+        context.sgPrefsDataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+    }
+
     suspend fun setNotifyToggle(type: String, value: Boolean) {
         context.sgPrefsDataStore.edit {
             when (type) {
                 "goals" -> it[Keys.NOTIFY_GOALS] = value
                 "kickoff" -> it[Keys.NOTIFY_KICKOFF] = value
                 "cards" -> it[Keys.NOTIFY_CARDS] = value
+                "substitutions" -> it[Keys.NOTIFY_SUBSTITUTIONS] = value
+                "tournaments" -> it[Keys.NOTIFY_TOURNAMENTS] = value
                 "news" -> it[Keys.NOTIFY_NEWS] = value
             }
+        }
+    }
+
+    suspend fun markBroadcastIdsSeen(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.sgPrefsDataStore.edit { prefs ->
+            val current = (prefs[Keys.SEEN_BROADCAST_IDS] ?: emptySet()).toMutableList()
+            ids.forEach { id ->
+                if (id.isNotBlank() && id !in current) current.add(id)
+            }
+            prefs[Keys.SEEN_BROADCAST_IDS] = current.takeLast(120).toSet()
         }
     }
 

@@ -79,7 +79,8 @@ fun LazyListScope.connectedTeamsTabContent(
     ) -> Unit,
     onLinkExistingTeam: (GlobalTeamDoc, groupName: String, linkSquad: Boolean) -> Unit,
     onBulkImport: (String) -> Unit,
-    onRequestRemoveTeam: (TournamentTeamDoc, Int) -> Unit
+    onRequestRemoveTeam: (TournamentTeamDoc, Int) -> Unit,
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> }
 ) {
     item {
         Row(
@@ -145,6 +146,7 @@ fun LazyListScope.connectedTeamsTabContent(
             (it.homeTeamId == team.id || it.awayTeamId == team.id) && it.status == "FINISHED"
         }
         Surface(
+            onClick = { onOpenTeam(team.globalTeamId.ifBlank { team.id }, team.name) },
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -426,7 +428,8 @@ fun LazyListScope.connectedPlayersTabContent(
     onLinkExistingPlayer: (TournamentTeamDoc, GlobalPlayerDoc, Int, String) -> Unit,
     onEditSquadPlayer: (TournamentPlayerDoc) -> Unit,
     onAddGoal: (TournamentPlayerDoc) -> Unit,
-    onRemovePlayerFromSquad: (TournamentPlayerDoc) -> Unit
+    onRemovePlayerFromSquad: (TournamentPlayerDoc) -> Unit,
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> }
 ) {
     val activeTeams = teams.filter { it.registrationStatus != "REMOVED" }
     if (activeTeams.isEmpty()) {
@@ -472,6 +475,7 @@ fun LazyListScope.connectedPlayersTabContent(
 
     items(players, key = { it.id }) { p ->
         Surface(
+            onClick = { onOpenPlayer(p.globalPlayerId.ifBlank { p.id }, p.fullName) },
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),

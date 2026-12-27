@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,17 +48,33 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AppStrings
+import com.example.data.model.AiDisplayTarget
+import com.example.data.model.AiFeatureDoc
 import com.example.data.model.CompetitionInfo
+import com.example.data.model.CountryDoc
 import com.example.data.model.FeaturedBannerItem
+import com.example.data.model.GlobalPlayerDoc
+import com.example.data.model.GlobalTeamDoc
 import com.example.data.model.MatchDetailItem
 import com.example.data.model.MatchStatus
 import com.example.data.model.NewsArticle
+import com.example.data.model.PlatformAdDoc
 import com.example.data.model.PlayerLeaderboardEntry
+import com.example.data.model.SgAdPlacement
+import com.example.data.model.UserPreferencesDoc
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FinishOnboardingBanner
 import com.example.ui.components.LeagueLogoTile
 import com.example.ui.components.LiveMatchHeroCard
+import com.example.ui.components.PersonalizedMyCountriesSection
+import com.example.ui.components.PersonalizedMyPlayersSection
+import com.example.ui.components.PersonalizedMyTeamsSection
+import com.example.ui.components.PersonalizedQuickAccessSection
+import com.example.ui.components.PublishedAiFeaturesSlot
 import com.example.ui.components.SectionHeaderRow
+import com.example.ui.components.SgAdSlotBanner
 import com.example.ui.components.UpcomingMatchRowCard
+import com.example.ui.components.YourFootballFeedSection
 import com.example.ui.components.parseHexColor
 import com.example.ui.theme.SgAccentBlue
 import com.example.ui.theme.SgLiveRed
@@ -79,11 +96,40 @@ fun HomeScreen(
     onOpenMatch: (String) -> Unit,
     onOpenLeague: (String) -> Unit,
     onToggleReminder: (MatchDetailItem) -> Unit,
-    onWatchLive: (MatchDetailItem) -> Unit
+    onWatchLive: (MatchDetailItem) -> Unit,
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> },
+    activeAds: List<PlatformAdDoc> = emptyList(),
+    onAdImpression: (String) -> Unit = {},
+    onAdClick: (PlatformAdDoc) -> Unit = {},
+    publishedAiFeatures: List<AiFeatureDoc> = emptyList(),
+    userPreferences: UserPreferencesDoc? = null,
+    countries: List<CountryDoc> = emptyList(),
+    globalTeams: List<GlobalTeamDoc> = emptyList(),
+    globalPlayers: List<GlobalPlayerDoc> = emptyList(),
+    isAuthenticated: Boolean = false,
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
+    onEditPreferences: (step: Int) -> Unit = {}
 ) {
     val liveMatches = matches.filter { it.status == MatchStatus.LIVE }
     val upcomingMatches = matches.filter { it.status == MatchStatus.SCHEDULED }
     val topScorers = players.sortedByDescending { it.goals }.take(4)
+
+    val favCountries = remember(countries, userPreferences?.favoriteCountryIds) {
+        val ids = userPreferences?.favoriteCountryIds.orEmpty()
+        ids.mapNotNull { id -> countries.firstOrNull { it.effectiveId == id } }
+    }
+    val favTeams = remember(globalTeams, userPreferences?.favoriteTeamIds) {
+        val ids = userPreferences?.favoriteTeamIds.orEmpty()
+        ids.mapNotNull { id -> globalTeams.firstOrNull { it.id == id } }
+    }
+    val favPlayers = remember(globalPlayers, userPreferences?.favoritePlayerIds) {
+        val ids = userPreferences?.favoritePlayerIds.orEmpty()
+        ids.mapNotNull { id -> globalPlayers.firstOrNull { it.id == id } }
+    }
+    val showFinishOnboardingBanner = isAuthenticated &&
+        userPreferences?.onboardingCompleted != true &&
+        userPreferences?.onboardingSkipped == true
+    val hasAnyPersonalization = favCountries.isNotEmpty() || favTeams.isNotEmpty() || favPlayers.isNotEmpty()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -140,6 +186,99 @@ fun HomeScreen(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
+            }
+        }
+
+        // Self-hosted SG Ads Slot
+        if (activeAds.isNotEmpty()) {
+            item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    SgAdSlotBanner(
+                        ads = activeAds,
+                        placement = SgAdPlacement.HOME,
+                        onImpression = onAdImpression,
+                        onClickAd = onAdClick
+                    )
+                }
+            }
+        }
+
+        // Published AI Studio Features (HOME target)
+        if (publishedAiFeatures.isNotEmpty()) {
+            item {
+                PublishedAiFeaturesSlot(
+                    features = publishedAiFeatures,
+                    target = AiDisplayTarget.HOME,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    onActionClick = { onNavigate("matches") }
+                )
+            }
+        }
+
+        // Personalized Onboarding Banner & Sections
+        if (showFinishOnboardingBanner) {
+            item {
+                FinishOnboardingBanner(
+                    onFinishSetup = {
+                        val resumeStep = (userPreferences?.onboardingStep?.toInt() ?: 0).coerceIn(0, 3)
+                        onEditPreferences(resumeStep)
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+        }
+        if (hasAnyPersonalization) {
+            item {
+                PersonalizedQuickAccessSection(
+                    favTeams = favTeams,
+                    favPlayers = favPlayers,
+                    onOpenTeam = onOpenTeam,
+                    onOpenPlayer = onOpenPlayer,
+                    onEditPreferences = { onEditPreferences(0) }
+                )
+            }
+            if (favCountries.isNotEmpty()) {
+                item {
+                    PersonalizedMyCountriesSection(
+                        countries = favCountries,
+                        competitions = competitions,
+                        matches = matches,
+                        onOpenLeague = onOpenLeague,
+                        onOpenMatch = onOpenMatch,
+                        onEditCountries = { onEditPreferences(0) }
+                    )
+                }
+            }
+            item {
+                PersonalizedMyTeamsSection(
+                    favTeams = favTeams,
+                    matches = matches,
+                    news = news,
+                    onOpenTeam = onOpenTeam,
+                    onOpenMatch = onOpenMatch,
+                    onOpenNews = { onNavigate("news") },
+                    onEditTeams = { onEditPreferences(1) }
+                )
+            }
+            item {
+                PersonalizedMyPlayersSection(
+                    favPlayers = favPlayers,
+                    onOpenPlayer = onOpenPlayer,
+                    onEditPlayers = { onEditPreferences(2) }
+                )
+            }
+            item {
+                YourFootballFeedSection(
+                    prefs = userPreferences,
+                    countries = favCountries,
+                    favTeams = favTeams,
+                    favPlayers = favPlayers,
+                    matches = matches,
+                    news = news,
+                    onOpenMatch = onOpenMatch,
+                    onOpenNews = { onNavigate("news") },
+                    onEditPreferences = { onEditPreferences(0) }
+                )
             }
         }
 
@@ -261,6 +400,7 @@ fun HomeScreen(
                 ) {
                     items(topScorers) { p ->
                         Surface(
+                            onClick = { onOpenPlayer(p.id, p.name) },
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),

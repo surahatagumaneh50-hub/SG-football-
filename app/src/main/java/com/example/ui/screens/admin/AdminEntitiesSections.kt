@@ -12,17 +12,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.data.remote.SgFootballRepository
+import com.example.ui.components.EditMatchDetailsDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,8 +141,11 @@ fun AdminTournamentsSection(
 fun AdminMatchesSection(
     teams: List<TournamentTeamDoc>,
     matches: List<TournamentMatchDoc>,
+    isBusy: Boolean = false,
     onGenerateFixtures: () -> Unit,
     onScheduleMatch: (TournamentTeamDoc, TournamentTeamDoc, String, Int, String, String, String, String) -> Unit,
+    onUpdateMatchDetails: (TournamentMatchDoc, SgFootballRepository.MatchDetailsUpdate, () -> Unit) -> Unit = { _, _, cb -> cb() },
+    onDeleteMatch: (TournamentMatchDoc, () -> Unit) -> Unit = { _, cb -> cb() },
     onOpenLive: (String) -> Unit
 ) {
     var roundName by remember { mutableStateOf("Matchday 1") }
@@ -147,6 +155,24 @@ fun AdminMatchesSection(
     var ref by remember { mutableStateOf("") }
     var homeIdx by remember { mutableStateOf(0) }
     var awayIdx by remember { mutableStateOf(1) }
+    var editingMatchId by remember { mutableStateOf<String?>(null) }
+
+    editingMatchId?.let { targetId ->
+        val m = matches.firstOrNull { it.id == targetId }
+        if (m != null) {
+            EditMatchDetailsDialog(
+                match = m,
+                teams = teams,
+                allMatches = matches,
+                isBusy = isBusy,
+                onDismiss = { editingMatchId = null },
+                onSave = { upd -> onUpdateMatchDetails(m, upd) { editingMatchId = null } },
+                onDelete = { onDeleteMatch(m) { editingMatchId = null } }
+            )
+        } else {
+            editingMatchId = null
+        }
+    }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -191,11 +217,25 @@ fun AdminMatchesSection(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("${m.homeTeamName} ${m.homeScore}-${m.awayScore} ${m.awayTeamName}", style = MaterialTheme.typography.titleSmall, color = SgTextMain)
-                        Text("${m.roundName} · ${m.kickoffDate} ${m.kickoffTime} · Ref: ${m.referee.ifBlank { "TBD" }}", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
+                        Text("${m.roundName} · ${m.kickoffDate} ${m.kickoffTime} · ${m.venue.ifBlank { "Venue TBD" }} · Ref: ${m.referee.ifBlank { "TBD" }}", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        com.example.ui.components.LiveClockBadge(snapshot = clockSnap, compact = true)
-                        TextButton(onClick = { onOpenLive(m.id) }) { Text("Live Console") }
+                    com.example.ui.components.LiveClockBadge(snapshot = clockSnap, compact = true)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = { editingMatchId = m.id },
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Edit")
+                    }
+                    Button(
+                        onClick = { onOpenLive(m.id) },
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Live Console")
                     }
                 }
             }
@@ -249,7 +289,8 @@ fun AdminCompetitionsSection(
 @Composable
 fun AdminTeamsSection(
     teams: List<TournamentTeamDoc>,
-    onAddTeam: (String, String, String, String, String, String, String) -> Unit
+    onAddTeam: (String, String, String, String, String, String, String) -> Unit,
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> }
 ) {
     var name by remember { mutableStateOf("") }
     var shortName by remember { mutableStateOf("") }
@@ -278,12 +319,15 @@ fun AdminTeamsSection(
         }
         items(teams, key = { it.id }) { tm ->
             AdminCard {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
                         Text("${tm.name} (${tm.shortName})", style = MaterialTheme.typography.titleSmall, color = SgTextMain)
                         Text("Group ${tm.groupName.ifBlank { "-" }} · Coach: ${tm.coachName.ifBlank { "TBD" }} · ${tm.stadium.ifBlank { "TBD" }}", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
                     }
-                    AdminStatusPill(if (tm.verified) "VERIFIED" else "DRAFT", SgSuccessGreen)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onOpenTeam(tm.globalTeamId.ifBlank { tm.id }, tm.name) }) { Text("Profile") }
+                        AdminStatusPill(if (tm.verified) "VERIFIED" else "DRAFT", SgSuccessGreen)
+                    }
                 }
             }
         }
@@ -295,7 +339,8 @@ fun AdminPlayersSection(
     teams: List<TournamentTeamDoc>,
     players: List<TournamentPlayerDoc>,
     onAddPlayer: (TournamentTeamDoc, String, String, String, Int, Int) -> Unit,
-    onUpdateStats: (TournamentPlayerDoc, Int, Int, Int, Int, Int, Int, Int, Double) -> Unit
+    onUpdateStats: (TournamentPlayerDoc, Int, Int, Int, Int, Int, Int, Int, Double) -> Unit,
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> }
 ) {
     var teamIdx by remember { mutableStateOf(0) }
     var name by remember { mutableStateOf("") }
@@ -360,7 +405,10 @@ fun AdminPlayersSection(
                         Text("#${p.shirtNumber} ${p.fullName} (${p.position})", style = MaterialTheme.typography.titleSmall, color = SgTextMain)
                         Text("${p.teamName} · G:${p.goals} A:${p.assists} Pen:${p.penalties} YC:${p.yellowCards} RC:${p.redCards} Rt:${p.rating}", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
                     }
-                    TextButton(onClick = { editing = p }) { Text("Edit Stats") }
+                    Row {
+                        TextButton(onClick = { onOpenPlayer(p.globalPlayerId.ifBlank { p.id }, p.fullName) }) { Text("Profile") }
+                        TextButton(onClick = { editing = p }) { Text("Edit Stats") }
+                    }
                 }
             }
         }

@@ -100,8 +100,8 @@ fun AdminDashboardSection(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AdminKpiCard("Registered Users", "${users.size}", SgPrimaryBlue, Icons.Default.People, Modifier.weight(1f)) { onNavigate(AdminNavSection.USERS) }
-                    AdminKpiCard("Active Users", "$activeUsers", SgSuccessGreen, Icons.Default.CheckCircle, Modifier.weight(1f)) { onNavigate(AdminNavSection.USERS) }
+                    AdminKpiCard("Registered Users", "${users.size}", SgPrimaryBlue, Icons.Default.People, Modifier.weight(1f)) { onNavigate(AdminNavSection.USERS_ROLES) }
+                    AdminKpiCard("Active Users", "$activeUsers", SgSuccessGreen, Icons.Default.CheckCircle, Modifier.weight(1f)) { onNavigate(AdminNavSection.USERS_ROLES) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AdminKpiCard("Tournaments", "${tournaments.size}", SgSecondaryBlue, Icons.Default.EmojiEvents, Modifier.weight(1f)) { onNavigate(AdminNavSection.TOURNAMENTS) }

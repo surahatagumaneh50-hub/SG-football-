@@ -38,12 +38,20 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.NewsArticle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Newspaper
+import com.example.data.model.PlatformAdDoc
+import com.example.data.model.SgAdPlacement
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.SgAdSlotBanner
 import com.example.ui.components.parseHexColor
 import com.example.ui.theme.SgPrimaryBlue
 
 @Composable
-fun NewsScreen(articles: List<NewsArticle>) {
+fun NewsScreen(
+    articles: List<NewsArticle>,
+    activeAds: List<PlatformAdDoc> = emptyList(),
+    onAdImpression: (String) -> Unit = {},
+    onAdClick: (PlatformAdDoc) -> Unit = {}
+) {
     val categories = remember { listOf("All", "Breaking News", "Transfers", "Match Reports", "Tournament News") }
     var selectedCategory by remember { mutableStateOf("All") }
     var readingArticle by remember { mutableStateOf<NewsArticle?>(null) }
@@ -89,6 +97,17 @@ fun NewsScreen(articles: List<NewsArticle>) {
                         )
                     )
                 }
+            }
+        }
+
+        if (activeAds.isNotEmpty()) {
+            item {
+                SgAdSlotBanner(
+                    ads = activeAds,
+                    placement = SgAdPlacement.NEWS,
+                    onImpression = onAdImpression,
+                    onClickAd = onAdClick
+                )
             }
         }
 

@@ -34,6 +34,12 @@ import com.example.data.model.MatchStatus
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.LeagueLogoTile
 import com.example.ui.components.LiveMatchHeroCard
+import com.example.data.model.AiDisplayTarget
+import com.example.data.model.AiFeatureDoc
+import com.example.data.model.PlatformAdDoc
+import com.example.data.model.SgAdPlacement
+import com.example.ui.components.PublishedAiFeaturesSlot
+import com.example.ui.components.SgAdSlotBanner
 import com.example.ui.components.UpcomingMatchRowCard
 import com.example.ui.theme.SgPrimaryBlue
 
@@ -46,7 +52,11 @@ fun MatchesScreen(
     watchLiveLabel: String,
     onOpenMatch: (String) -> Unit,
     onToggleReminder: (MatchDetailItem) -> Unit,
-    onWatchLive: (MatchDetailItem) -> Unit
+    onWatchLive: (MatchDetailItem) -> Unit,
+    activeAds: List<PlatformAdDoc> = emptyList(),
+    onAdImpression: (String) -> Unit = {},
+    onAdClick: (PlatformAdDoc) -> Unit = {},
+    publishedAiFeatures: List<AiFeatureDoc> = emptyList()
 ) {
     var selectedStatus by remember { mutableStateOf<MatchStatus?>(null) }
     var selectedCompId by remember(initialCompetitionId) { mutableStateOf(initialCompetitionId) }
@@ -112,6 +122,29 @@ fun MatchesScreen(
                 }
             }
             Spacer(Modifier.height(12.dp))
+        }
+
+        if (activeAds.isNotEmpty()) {
+            item {
+                androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    SgAdSlotBanner(
+                        ads = activeAds,
+                        placement = SgAdPlacement.MATCHES,
+                        onImpression = onAdImpression,
+                        onClickAd = onAdClick
+                    )
+                }
+            }
+        }
+
+        if (publishedAiFeatures.isNotEmpty()) {
+            item {
+                PublishedAiFeaturesSlot(
+                    features = publishedAiFeatures,
+                    target = AiDisplayTarget.MATCH_CENTER,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
         }
 
         if (filtered.isEmpty()) {

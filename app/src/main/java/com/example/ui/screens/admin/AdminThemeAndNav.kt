@@ -21,23 +21,32 @@ import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Api
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OnlinePrediction
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Report
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sports
 import androidx.compose.material.icons.filled.SportsScore
 import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -72,19 +81,34 @@ fun AdminNavSection.icon(): ImageVector = when (this) {
     AdminNavSection.GOALS_EVENTS -> Icons.Default.SportsScore
     AdminNavSection.PENALTIES -> Icons.Default.Flag
     AdminNavSection.TOURNAMENTS -> Icons.Default.EmojiEvents
+    AdminNavSection.FIXTURE_GENERATOR -> Icons.Default.AutoFixHigh
     AdminNavSection.COMPETITIONS -> Icons.Default.Public
     AdminNavSection.TEAMS -> Icons.Default.Groups
     AdminNavSection.PLAYERS -> Icons.Default.Person
+    AdminNavSection.DB_OVERVIEW -> Icons.Default.Dashboard
+    AdminNavSection.DB_COUNTRIES -> Icons.Default.Flag
+    AdminNavSection.DB_TEAMS -> Icons.Default.Groups
+    AdminNavSection.DB_PLAYERS -> Icons.Default.Person
     AdminNavSection.REFEREES -> Icons.Default.Sports
     AdminNavSection.STANDINGS -> Icons.Default.Leaderboard
     AdminNavSection.STATISTICS -> Icons.Default.Analytics
+    AdminNavSection.PREDICTION_MANAGEMENT -> Icons.Default.OnlinePrediction
+    AdminNavSection.USERS_ROLES -> Icons.Default.AdminPanelSettings
     AdminNavSection.USERS -> Icons.Default.People
     AdminNavSection.ORGANIZATIONS -> Icons.Default.Public
     AdminNavSection.TOURNAMENT_ADMINS -> Icons.Default.AdminPanelSettings
     AdminNavSection.MEDIA_CENTER -> Icons.Default.PermMedia
     AdminNavSection.NEWS_ARTICLES -> Icons.AutoMirrored.Filled.Article
+    AdminNavSection.ADS_MANAGER -> Icons.Default.Campaign
     AdminNavSection.NOTIFICATIONS -> Icons.Default.NotificationsActive
     AdminNavSection.REPORTS -> Icons.Default.Report
+    AdminNavSection.AI_BUILDER -> Icons.Default.AutoAwesome
+    AdminNavSection.AI_CREATIONS -> Icons.Default.FolderSpecial
+    AdminNavSection.AI_TEMPLATES -> Icons.Default.ViewCarousel
+    AdminNavSection.AI_PREVIEW_TEST -> Icons.Default.PlayCircle
+    AdminNavSection.AI_PUBLISHED -> Icons.Default.RocketLaunch
+    AdminNavSection.AI_SETTINGS -> Icons.Default.Tune
+    AdminNavSection.AI_ACTIVITY_LOGS -> Icons.Default.History
     AdminNavSection.FOOTBALL_API -> Icons.Default.Api
     AdminNavSection.AUDIT_LOGS -> Icons.Default.History
     AdminNavSection.PLATFORM_SETTINGS -> Icons.Default.Settings

@@ -38,11 +38,24 @@ data class TeamPlayerLinkDoc(
     @DocumentId val id: String = "",
     val ownerId: String = "",
     val teamId: String = "",
+    val teamName: String = "",
     val playerId: String = "",
     val playerName: String = "",
+    val photoUrl: String = "",
+    val nationality: String = "",
     val shirtNumber: Long = 0L,
     val position: String = "MID",
+    val secondaryPositions: List<String> = emptyList(),
+    val squadRole: String = "RESERVE",
+    @get:PropertyName("isCaptain")
+    @field:PropertyName("isCaptain")
+    val isCaptain: Boolean = false,
+    @get:PropertyName("isViceCaptain")
+    @field:PropertyName("isViceCaptain")
+    val isViceCaptain: Boolean = false,
     val active: Boolean = true,
+    val joinedDate: String = "",
+    val leftDate: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

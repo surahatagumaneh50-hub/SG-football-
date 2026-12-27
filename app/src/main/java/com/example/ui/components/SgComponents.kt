@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.OnlinePrediction
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsSoccer
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Newspaper
+import androidx.compose.material.icons.outlined.OnlinePrediction
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -299,6 +301,7 @@ fun SgBottomNavBar(
     val items = listOf(
         BottomNavItem("home", strings.navHome, Icons.Filled.Home, Icons.Outlined.Home),
         BottomNavItem("tournaments", strings.navTournaments, Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents),
+        BottomNavItem("predictions", "Predict", Icons.Filled.OnlinePrediction, Icons.Outlined.OnlinePrediction),
         BottomNavItem("live_tv", strings.navLiveTv, Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
         BottomNavItem("news", strings.navNews, Icons.Filled.Newspaper, Icons.Outlined.Newspaper),
         BottomNavItem("profile", strings.navProfile, Icons.Filled.Person, Icons.Outlined.Person)
@@ -376,6 +379,7 @@ fun SgSideNavRail(
         BottomNavItem("home", strings.navHome, Icons.Filled.Home, Icons.Outlined.Home),
         BottomNavItem("matches", strings.navMatches, Icons.Filled.SportsSoccer, Icons.Filled.SportsSoccer),
         BottomNavItem("tournaments", strings.navTournaments, Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents),
+        BottomNavItem("predictions", "Predict", Icons.Filled.OnlinePrediction, Icons.Outlined.OnlinePrediction),
         BottomNavItem("live_tv", strings.navLiveTv, Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
         BottomNavItem("news", strings.navNews, Icons.Filled.Newspaper, Icons.Outlined.Newspaper),
         BottomNavItem("profile", strings.navProfile, Icons.Filled.Person, Icons.Outlined.Person)

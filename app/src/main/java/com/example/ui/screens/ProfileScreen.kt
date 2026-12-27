@@ -1,16 +1,25 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +34,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.ui.layout.ContentScale
@@ -60,11 +70,18 @@ import com.example.data.local.AppStrings
 import com.example.data.local.LocalAppPreferences
 import com.example.data.local.LocalizedStrings
 import com.example.data.model.CompetitionInfo
+import com.example.data.model.CountryDoc
 import com.example.data.model.CreatorProfileDoc
+import com.example.data.model.GlobalPlayerDoc
+import com.example.data.model.GlobalTeamDoc
 import com.example.data.model.OrganizationDoc
 import com.example.data.model.OrganizationInvitationDoc
+import com.example.data.model.PlatformAdminRole
 import com.example.data.model.TeamInfo
+import com.example.data.model.TournamentDoc
+import com.example.data.model.UserPreferencesDoc
 import com.example.data.model.UserProfileDoc
+import com.example.ui.components.MyFootballPreferencesCard
 import com.example.ui.theme.SgAccentBlue
 import com.example.ui.theme.SgLiveRed
 import com.example.ui.theme.SgPrimaryBlue
@@ -72,6 +89,7 @@ import com.example.ui.theme.SgSecondaryBlue
 import com.example.ui.theme.SgSuccessGreen
 import com.example.ui.theme.SgWarningYellow
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     strings: AppStrings,
@@ -99,7 +117,21 @@ fun ProfileScreen(
     incomingInvitations: List<OrganizationInvitationDoc> = emptyList(),
     onOpenBecomeCreator: () -> Unit = {},
     onOpenCreatorDashboard: () -> Unit = {},
-    onRespondInvitation: (OrganizationInvitationDoc, Boolean) -> Unit = { _, _ -> }
+    onRespondInvitation: (OrganizationInvitationDoc, Boolean) -> Unit = { _, _ -> },
+    tournaments: List<TournamentDoc> = emptyList(),
+    hasOsNotificationPermission: Boolean = false,
+    onRequestEnablePush: () -> Unit = {},
+    onSetNotificationsEnabled: (Boolean) -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
+    adminRole: PlatformAdminRole? = null,
+    isPrimaryOwner: Boolean = false,
+    assignedPlatformRoles: List<String> = emptyList(),
+    userPreferences: UserPreferencesDoc? = null,
+    countries: List<CountryDoc> = emptyList(),
+    globalTeams: List<GlobalTeamDoc> = emptyList(),
+    globalPlayers: List<GlobalPlayerDoc> = emptyList(),
+    onEditPreferencesStep: (Int) -> Unit = {},
+    onResetPreferences: () -> Unit = {}
 ) {
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember(userProfile?.displayName, userDisplayName) {
@@ -305,6 +337,20 @@ fun ProfileScreen(
             }
         }
 
+        // MY FOOTBALL PREFERENCES (Onboarding Favourites Editor & Reset)
+        if (isAuthenticated) {
+            item {
+                MyFootballPreferencesCard(
+                    userPreferences = userPreferences,
+                    countries = countries,
+                    globalTeams = globalTeams,
+                    globalPlayers = globalPlayers,
+                    onEditStep = onEditPreferencesStep,
+                    onResetPreferences = onResetPreferences
+                )
+            }
+        }
+
         // Language Picker (EN, ES, FR, AR RTL, PT)
         item {
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
@@ -334,18 +380,52 @@ fun ProfileScreen(
         item {
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Appearance & Alerts", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = SgPrimaryBlue, modifier = Modifier.size(18.dp))
+                        Text("Appearance & Alerts", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
+                    }
                     ToggleSettingRow("Dark Mode (Official SG Theme)", localPrefs.darkTheme, onSetDarkTheme)
-                    ToggleSettingRow("Goal Alerts", localPrefs.notifyGoals) { onNotifyToggle("goals", it) }
-                    ToggleSettingRow("Kickoff Reminders", localPrefs.notifyKickoff) { onNotifyToggle("kickoff", it) }
-                    ToggleSettingRow("Red Card Alerts", localPrefs.notifyCards) { onNotifyToggle("cards", it) }
-                    ToggleSettingRow("Breaking News Alerts", localPrefs.notifyNews) { onNotifyToggle("news", it) }
+                    ToggleSettingRow(
+                        label = "Push Notifications",
+                        checked = localPrefs.notificationsEnabled && hasOsNotificationPermission
+                    ) { enable ->
+                        if (enable && !hasOsNotificationPermission) {
+                            onRequestEnablePush()
+                        } else {
+                            onSetNotificationsEnabled(enable)
+                        }
+                    }
+                    if (!hasOsNotificationPermission && localPrefs.notificationsEnabled) {
+                        Text(
+                            text = "Notification permission is turned off in Android settings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SgWarningYellow
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    ToggleSettingRow("Goal & Penalty Alerts", localPrefs.notifyGoals) { onNotifyToggle("goals", it) }
+                    ToggleSettingRow("Red & Yellow Card Alerts", localPrefs.notifyCards) { onNotifyToggle("cards", it) }
+                    ToggleSettingRow("Substitution Alerts", localPrefs.notifySubstitutions) { onNotifyToggle("substitutions", it) }
+                    ToggleSettingRow("Kickoff, HT & Full-Time Alerts", localPrefs.notifyKickoff) { onNotifyToggle("kickoff", it) }
+                    ToggleSettingRow("Tournament Info Alerts", localPrefs.notifyTournaments) { onNotifyToggle("tournaments", it) }
+                    ToggleSettingRow("News & Announcements", localPrefs.notifyNews) { onNotifyToggle("news", it) }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = onSendTestNotification,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SgPrimaryBlue.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("profile_send_test_alert_button")
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = SgPrimaryBlue, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Send Test Alert")
+                    }
                 }
             }
         }
 
-        // Favourite Teams & Leagues (only original cloud items)
-        if (teams.isNotEmpty() || competitions.isNotEmpty()) {
+        // Favourite Teams, Competitions & Cloud Tournaments
+        if (teams.isNotEmpty() || competitions.isNotEmpty() || tournaments.isNotEmpty()) {
             item {
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
@@ -363,7 +443,7 @@ fun ProfileScreen(
                                     )
                                 }
                             }
-                            if (competitions.isNotEmpty()) Spacer(Modifier.height(10.dp))
+                            if (competitions.isNotEmpty() || tournaments.isNotEmpty()) Spacer(Modifier.height(10.dp))
                         }
                         if (competitions.isNotEmpty()) {
                             Text("Favourite Competitions", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
@@ -376,6 +456,23 @@ fun ProfileScreen(
                                         onClick = { onToggleFavoriteLeague(comp.id) },
                                         label = { Text(comp.shortName) },
                                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SgPrimaryBlue, selectedLabelColor = Color(0xFF001423))
+                                    )
+                                }
+                            }
+                            if (tournaments.isNotEmpty()) Spacer(Modifier.height(10.dp))
+                        }
+                        if (tournaments.isNotEmpty()) {
+                            Text("Followed Tournaments", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
+                            Spacer(Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(tournaments.take(16), key = { it.id }) { t ->
+                                    val fav = t.id in localPrefs.favoriteLeagueIds
+                                    FilterChip(
+                                        selected = fav,
+                                        onClick = { onToggleFavoriteLeague(t.id) },
+                                        label = { Text(t.shortCode.ifBlank { t.name.take(14) }) },
+                                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SgPrimaryBlue, selectedLabelColor = Color(0xFF001423)),
+                                        modifier = Modifier.testTag("follow_tournament_chip_${t.id}")
                                     )
                                 }
                             }
@@ -396,23 +493,61 @@ fun ProfileScreen(
                     }
                     Text("My Cloud Tournaments: $myTournamentCount · Public Cups: $publicTournamentCount", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     Text("Saved Reminders: ${localPrefs.reminderMatchIds.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CloudOff, contentDescription = null, tint = SgSecondaryBlue, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Data Source: Original Cloud Data", style = MaterialTheme.typography.labelMedium, color = SgSecondaryBlue)
-                    }
-                    Text(apiStatusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = onOpenAdminCenter,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SgPrimaryBlue, contentColor = Color(0xFF001423)),
-                        modifier = Modifier.fillMaxWidth().testTag("open_super_admin_button")
+                    AnimatedVisibility(
+                        visible = adminRole != null,
+                        enter = fadeIn(animationSpec = tween(220)) + expandVertically(animationSpec = tween(220)),
+                        exit = fadeOut(animationSpec = tween(180)) + shrinkVertically(animationSpec = tween(180))
                     ) {
-                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Open Super Admin (/admin)")
+                        val resolvedRole = adminRole
+                        val buttonLabel = when {
+                            resolvedRole == PlatformAdminRole.SUPER_ADMIN || isPrimaryOwner -> "Open Super Admin Panel"
+                            resolvedRole == PlatformAdminRole.PLATFORM_ADMIN -> "Open Platform Admin Panel"
+                            resolvedRole != null -> "Open ${resolvedRole.title} Panel"
+                            else -> "Open Admin Panel"
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (assignedPlatformRoles.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    assignedPlatformRoles.distinct().forEach { roleLabel ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = SgPrimaryBlue.copy(alpha = 0.16f),
+                                            border = BorderStroke(1.dp, SgPrimaryBlue.copy(alpha = 0.45f))
+                                        ) {
+                                            Text(
+                                                text = roleLabel,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = SgSecondaryBlue,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CloudOff, contentDescription = null, tint = SgSecondaryBlue, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Data Source: Original Cloud Data", style = MaterialTheme.typography.labelMedium, color = SgSecondaryBlue)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(apiStatusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(10.dp))
+                            Button(
+                                onClick = onOpenAdminCenter,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SgPrimaryBlue, contentColor = Color(0xFF001423)),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_super_admin_button")
+                            ) {
+                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(buttonLabel)
+                            }
+                        }
                     }
                 }
             }
@@ -423,11 +558,16 @@ fun ProfileScreen(
 @Composable
 private fun ToggleSettingRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
+        )
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }

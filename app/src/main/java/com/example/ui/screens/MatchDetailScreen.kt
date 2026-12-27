@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,23 +21,34 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.OnlinePrediction
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Stadium
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,22 +56,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.components.LiveClockBadge
-import com.example.ui.components.LiveScoreboardClockPanel
-import com.example.ui.components.rememberMatchClockSnapshot
 import com.example.data.model.MatchDetailItem
+import com.example.data.model.MatchEventDoc
 import com.example.data.model.MatchEventType
 import com.example.data.model.MatchStatus
+import com.example.data.model.PlayerMatchRating
+import com.example.data.model.SpecialMatchThemeConfig
 import com.example.data.model.StandingRow
+import com.example.domain.PlayerRatingEngine
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.LiveClockBadge
+import com.example.ui.components.LiveScoreboardClockPanel
 import com.example.ui.components.PitchFormationView
+import com.example.ui.components.SpecialMatchThemeBanner
 import com.example.ui.components.StandingsTableCard
 import com.example.ui.components.StatComparisonBar
 import com.example.ui.components.TeamCrestBadge
+import com.example.ui.components.rememberMatchClockSnapshot
 import com.example.ui.theme.SgAccentBlue
 import com.example.ui.theme.SgCard
 import com.example.ui.theme.SgLiveRed
@@ -75,12 +93,67 @@ fun MatchDetailScreen(
     publishedLineups: List<com.example.data.model.MatchLineupDoc> = emptyList(),
     publishedLineupPlayers: List<com.example.data.model.LineupPlayerDoc> = emptyList(),
     matchSubstitutions: List<com.example.data.model.MatchSubstitutionDoc> = emptyList(),
+    liveEventDocs: List<MatchEventDoc> = emptyList(),
+    playerRatingOverrides: Map<String, Double> = emptyMap(),
+    isAdmin: Boolean = false,
+    onOverrideRating: (playerId: String, playerName: String, rating: Double) -> Unit = { _, _, _ -> },
+    predictionsEnabled: Boolean = true,
+    hasExistingPrediction: Boolean = false,
+    onPredict: (() -> Unit)? = null,
     onBack: () -> Unit,
-    onWatchLive: (MatchDetailItem) -> Unit
+    onWatchLive: (MatchDetailItem) -> Unit,
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> },
+    specialMatchTheme: SpecialMatchThemeConfig? = null
 ) {
     BackHandler(onBack = onBack)
-    val tabs = listOf("Overview", "Lineups", "Statistics", "Commentary", "H2H", "Standings")
+    val tabs = listOf("Overview", "Lineups", "Statistics", "Commentary", "H2H", "Standings", "Player Ratings")
     var selectedTab by remember { mutableIntStateOf(0) }
+    var overrideTarget by remember { mutableStateOf<PlayerMatchRating?>(null) }
+    var overrideSliderValue by remember { mutableFloatStateOf(7.0f) }
+
+    val computedRatings = remember(liveEventDocs, publishedLineupPlayers, match.homeScore, match.awayScore, match.minute, playerRatingOverrides) {
+        PlayerRatingEngine.computeRatings(
+            events = liveEventDocs,
+            lineupPlayers = publishedLineupPlayers,
+            homeShort = match.homeTeam.shortName,
+            awayShort = match.awayTeam.shortName,
+            homeScore = match.homeScore,
+            awayScore = match.awayScore,
+            matchMinute = match.minute.coerceAtLeast(if (match.status == MatchStatus.FINISHED) 90 else 1),
+            adminOverrides = playerRatingOverrides
+        )
+    }
+    val motm = computedRatings.firstOrNull { it.isManOfTheMatch }
+
+    overrideTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { overrideTarget = null },
+            title = { Text("Adjust Player Rating") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${target.playerName} (${target.teamShort})", style = MaterialTheme.typography.titleSmall)
+                    Text("Calculated: ${String.format("%.1f", target.rating)} · ${target.breakdownNote}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Override: ${String.format("%.1f", overrideSliderValue)} / 10.0", style = MaterialTheme.typography.titleMedium, color = SgPrimaryBlue)
+                    Slider(
+                        value = overrideSliderValue,
+                        onValueChange = { overrideSliderValue = (kotlin.math.round(it * 10f) / 10f) },
+                        valueRange = 1f..10f,
+                        colors = SliderDefaults.colors(thumbColor = SgPrimaryBlue, activeTrackColor = SgPrimaryBlue)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onOverrideRating(target.playerId, target.playerName, overrideSliderValue.toDouble())
+                    overrideTarget = null
+                }) { Text("Save Override") }
+            },
+            dismissButton = {
+                TextButton(onClick = { overrideTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Hero Scoreboard Header
@@ -102,6 +175,29 @@ fun MatchDetailScreen(
                         Text(match.competitionName, style = MaterialTheme.typography.titleSmall, color = SgSecondaryBlue)
                         Text("${match.dateLabel} · ${match.stadium}", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f))
                     }
+                    if (match.status == MatchStatus.LIVE) {
+                        Surface(
+                            shape = RoundedCornerShape(50.dp),
+                            color = SgLiveRed,
+                            modifier = Modifier.padding(end = 10.dp)
+                        ) {
+                            Text(
+                                "● LIVE",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (specialMatchTheme != null) {
+                    SpecialMatchThemeBanner(
+                        theme = specialMatchTheme,
+                        homeShort = match.homeTeam.shortName,
+                        awayShort = match.awayTeam.shortName,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
                 }
 
                 val clockSnap = rememberMatchClockSnapshot(match)
@@ -111,7 +207,14 @@ fun MatchDetailScreen(
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpenTeam(match.homeTeam.id, match.homeTeam.name) }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         TeamCrestBadge(match.homeTeam.shortName, match.homeTeam.primaryColorHex, 54.dp, match.homeTeam.secondaryColorHex)
                         Spacer(Modifier.height(6.dp))
                         Text(match.homeTeam.name, style = MaterialTheme.typography.titleSmall, color = Color.White, textAlign = TextAlign.Center)
@@ -130,7 +233,14 @@ fun MatchDetailScreen(
                             LiveClockBadge(snapshot = clockSnap, compact = true, showStoppageChip = false)
                         }
                     }
-                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpenTeam(match.awayTeam.id, match.awayTeam.name) }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         TeamCrestBadge(match.awayTeam.shortName, match.awayTeam.primaryColorHex, 54.dp, match.awayTeam.secondaryColorHex)
                         Spacer(Modifier.height(6.dp))
                         Text(match.awayTeam.name, style = MaterialTheme.typography.titleSmall, color = Color.White, textAlign = TextAlign.Center)
@@ -145,17 +255,34 @@ fun MatchDetailScreen(
                     )
                 }
 
-                if (match.hasAuthorizedStream) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                ) {
+                    if (match.hasAuthorizedStream) {
                         Button(
                             onClick = { onWatchLive(match) },
                             colors = ButtonDefaults.buttonColors(containerColor = SgPrimaryBlue, contentColor = Color(0xFF001423)),
                             shape = RoundedCornerShape(50.dp),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                            modifier = Modifier.height(48.dp)
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(match.streamBroadcaster.ifBlank { "Official Stream Guide" }, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    if (match.status == MatchStatus.SCHEDULED && predictionsEnabled && onPredict != null) {
+                        OutlinedButton(
+                            onClick = onPredict,
+                            shape = RoundedCornerShape(50.dp),
+                            border = BorderStroke(1.dp, SgWarningYellow),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SgWarningYellow),
+                            modifier = Modifier.height(48.dp).testTag("match_center_predict_button")
+                        ) {
+                            Icon(Icons.Default.OnlinePrediction, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (hasExistingPrediction) "EDIT PICK" else "PREDICT", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -191,9 +318,37 @@ fun MatchDetailScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                InfoMiniStat(Icons.Default.Stadium, "Stadium", match.stadium)
-                                InfoMiniStat(Icons.Default.Timer, "Referee", match.referee)
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    InfoMiniStat(Icons.Default.Stadium, "Stadium", match.stadium.ifBlank { "N/A" })
+                                    InfoMiniStat(Icons.Default.Timer, "Referee", match.referee.ifBlank { "N/A" })
+                                }
+                                if (match.attendance.isNotBlank()) {
+                                    InfoMiniStat(Icons.Default.People, "Attendance", match.attendance)
+                                }
+                            }
+                        }
+                    }
+                    if (motm != null) {
+                        item {
+                            Surface(
+                                onClick = { onOpenPlayer(motm.playerId, motm.playerName) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = SgWarningYellow.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, SgWarningYellow.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Star, contentDescription = "Man of the Match", tint = SgWarningYellow, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text("MAN OF THE MATCH", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = SgWarningYellow)
+                                        Text("${motm.playerName} (${motm.teamShort}) · ${motm.breakdownNote}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                    Surface(shape = RoundedCornerShape(8.dp), color = SgWarningYellow) {
+                                        Text(String.format("%.1f", motm.rating), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold), color = Color(0xFF080B10), modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -204,6 +359,11 @@ fun MatchDetailScreen(
                     } else {
                         items(match.events) { ev ->
                             Surface(
+                                onClick = {
+                                    if (ev.type != MatchEventType.HALF_TIME && ev.type != MatchEventType.FULL_TIME && ev.type != MatchEventType.VAR) {
+                                        onOpenPlayer("", ev.playerName)
+                                    }
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -271,7 +431,12 @@ fun MatchDetailScreen(
                             item {
                                 Text("${match.homeTeam.name} (${pubHome.formation})${if (pubHome.coachName.isNotBlank()) " · Coach: ${pubHome.coachName}" else ""}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgPrimaryBlue)
                                 Spacer(Modifier.height(6.dp))
-                                com.example.ui.components.PublishedLineupPitch(homePs, pubHome.formation, pubHome.teamColorHex.ifBlank { match.homeTeam.primaryColorHex })
+                                com.example.ui.components.PublishedLineupPitch(
+                                    players = homePs,
+                                    formationLabel = pubHome.formation,
+                                    teamColorHex = pubHome.teamColorHex.ifBlank { match.homeTeam.primaryColorHex },
+                                    onPlayerClick = { lp -> onOpenPlayer(lp.playerId, lp.fullName) }
+                                )
                                 if (homeBench.isNotEmpty()) {
                                     Spacer(Modifier.height(6.dp))
                                     Text("Substitutes: ${homeBench.joinToString { "#${it.shirtNumber} ${it.fullName}${if (it.subbedOnMinute >= 0) " (▲${it.subbedOnMinute}')" else ""}" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -285,7 +450,12 @@ fun MatchDetailScreen(
                                 Spacer(Modifier.height(10.dp))
                                 Text("${match.awayTeam.name} (${pubAway.formation})${if (pubAway.coachName.isNotBlank()) " · Coach: ${pubAway.coachName}" else ""}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgSuccessGreen)
                                 Spacer(Modifier.height(6.dp))
-                                com.example.ui.components.PublishedLineupPitch(awayPs, pubAway.formation, pubAway.teamColorHex.ifBlank { match.awayTeam.primaryColorHex })
+                                com.example.ui.components.PublishedLineupPitch(
+                                    players = awayPs,
+                                    formationLabel = pubAway.formation,
+                                    teamColorHex = pubAway.teamColorHex.ifBlank { match.awayTeam.primaryColorHex },
+                                    onPlayerClick = { lp -> onOpenPlayer(lp.playerId, lp.fullName) }
+                                )
                                 if (awayBench.isNotEmpty()) {
                                     Spacer(Modifier.height(6.dp))
                                     Text("Substitutes: ${awayBench.joinToString { "#${it.shirtNumber} ${it.fullName}${if (it.subbedOnMinute >= 0) " (▲${it.subbedOnMinute}')" else ""}" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -333,7 +503,24 @@ fun MatchDetailScreen(
                 2 -> {
                     if (match.stats.isEmpty()) {
                         item {
-                            EmptyStateView(Icons.Default.Timer, "No Statistics Yet", "Possession, shots, corners, fouls, and saves update once kickoff starts.")
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Official Team Statistics", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("Verified data unavailable — displaying N/A rather than invented figures.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    listOf("Possession", "Total Shots", "Shots on Target", "Shots off Target", "Corners", "Fouls", "Yellow Cards", "Red Cards", "Offsides", "Passes", "Pass Accuracy", "Saves", "Expected Goals (xG)").forEach { label ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("N/A", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                            Text("N/A", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     } else {
                         item {
@@ -403,6 +590,88 @@ fun MatchDetailScreen(
                 }
                 5 -> {
                     item { StandingsTableCard(standings) }
+                }
+                6 -> { // Player Ratings
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Transparent Rating Formula", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgPrimaryBlue)
+                                Text(PlayerRatingEngine.FORMULA_SUMMARY, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Derived from recorded match events & lineup minutes — never random estimates.", style = MaterialTheme.typography.labelSmall, color = SgSecondaryBlue)
+                            }
+                        }
+                    }
+                    if (computedRatings.isEmpty()) {
+                        item {
+                            EmptyStateView(
+                                Icons.Default.Star,
+                                "Player Ratings Pending",
+                                "Ratings calculate automatically once lineups are published or live match events are recorded."
+                            )
+                        }
+                    } else {
+                        items(computedRatings, key = { "${it.teamSide}_${it.playerId}" }) { r ->
+                            val badgeColor = when {
+                                r.rating >= 8.0 -> SgSuccessGreen
+                                r.rating >= 7.0 -> SgPrimaryBlue
+                                r.rating >= 6.0 -> SgWarningYellow
+                                else -> SgLiveRed
+                            }
+                            Surface(
+                                onClick = { onOpenPlayer(r.playerId, r.playerName) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (r.isManOfTheMatch) SgWarningYellow.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, if (r.isManOfTheMatch) SgWarningYellow.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(badgeColor.copy(alpha = 0.2f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(String.format("%.1f", r.rating), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold), color = badgeColor)
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(r.playerName, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                            if (r.isManOfTheMatch) {
+                                                Text("★ MOTM", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = SgWarningYellow)
+                                            }
+                                        }
+                                        Text(
+                                            "${r.teamShort} · ${if (r.shirtNumber > 0) "#${r.shirtNumber} · " else ""}${r.position} · ${r.minutesPlayed}'",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            "${r.breakdownNote}${if (r.isAdminOverride) " · Admin Verified" else ""}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SgSecondaryBlue
+                                        )
+                                    }
+                                    if (isAdmin) {
+                                        IconButton(
+                                            onClick = {
+                                                overrideTarget = r
+                                                overrideSliderValue = r.rating.toFloat()
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Override rating", tint = SgPrimaryBlue, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

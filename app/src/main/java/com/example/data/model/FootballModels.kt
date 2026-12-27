@@ -125,6 +125,7 @@ data class MatchDetailItem(
     val timeLabel: String,
     val stadium: String,
     val referee: String,
+    val attendance: String = "",
     val hasAuthorizedStream: Boolean = false,
     val streamUrl: String = "",
     val streamBroadcaster: String = "",

@@ -57,6 +57,12 @@ import com.example.data.model.UiState
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.TeamCrestBadge
 import com.example.ui.theme.SgAccentBlue
+import com.example.data.model.AiDisplayTarget
+import com.example.data.model.AiFeatureDoc
+import com.example.data.model.PlatformAdDoc
+import com.example.data.model.SgAdPlacement
+import com.example.ui.components.PublishedAiFeaturesSlot
+import com.example.ui.components.SgAdSlotBanner
 import com.example.ui.theme.SgLiveRed
 import com.example.ui.theme.SgPrimaryBlue
 import com.example.ui.theme.SgSecondaryBlue
@@ -74,7 +80,11 @@ fun TournamentsScreen(
     onCreateTournament: () -> Unit,
     onOpenTournament: (TournamentDoc) -> Unit,
     onOpenLeague: (String) -> Unit,
-    onSignInPrompt: () -> Unit
+    onSignInPrompt: () -> Unit,
+    activeAds: List<PlatformAdDoc> = emptyList(),
+    onAdImpression: (String) -> Unit = {},
+    onAdClick: (PlatformAdDoc) -> Unit = {},
+    publishedAiFeatures: List<AiFeatureDoc> = emptyList()
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("My Cups", "Public", "Leaderboards")
@@ -135,6 +145,24 @@ fun TournamentsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (activeAds.isNotEmpty()) {
+                item {
+                    SgAdSlotBanner(
+                        ads = activeAds,
+                        placement = SgAdPlacement.TOURNAMENTS,
+                        onImpression = onAdImpression,
+                        onClickAd = onAdClick
+                    )
+                }
+            }
+            if (publishedAiFeatures.isNotEmpty()) {
+                item {
+                    PublishedAiFeaturesSlot(
+                        features = publishedAiFeatures,
+                        target = AiDisplayTarget.TOURNAMENT_PAGES
+                    )
+                }
+            }
             when (selectedTab) {
                 0 -> {
                     if (!isAuthenticated) {

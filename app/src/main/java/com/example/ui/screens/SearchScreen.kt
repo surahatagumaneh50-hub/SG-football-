@@ -39,12 +39,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppStrings
 import com.example.data.model.CompetitionInfo
+import com.example.data.model.GlobalTeamDoc
 import com.example.data.model.MatchDetailItem
 import com.example.data.model.NewsArticle
 import com.example.data.model.PlayerLeaderboardEntry
 import com.example.data.model.TournamentDoc
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.TeamCrestBadge
+import com.example.ui.components.TeamLogoCircle
 import com.example.ui.theme.SgPrimaryBlue
 import com.example.ui.theme.SgSecondaryBlue
 
@@ -56,18 +58,22 @@ fun SearchScreen(
     players: List<PlayerLeaderboardEntry>,
     tournaments: List<TournamentDoc>,
     news: List<NewsArticle>,
+    teams: List<GlobalTeamDoc> = emptyList(),
     onBack: () -> Unit,
     onOpenMatch: (String) -> Unit,
     onOpenLeague: (String) -> Unit,
     onOpenTournament: (TournamentDoc) -> Unit,
-    onOpenNews: () -> Unit
+    onOpenNews: () -> Unit,
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onBack)
     var query by remember { mutableStateOf("") }
     var scopeFilter by remember { mutableStateOf("All") }
-    val filters = listOf("All", "Matches", "Leagues", "Players", "Tournaments", "News")
+    val filters = listOf("All", "Teams", "Players", "Matches", "Leagues", "Tournaments", "News")
     val q = query.trim().lowercase()
 
+    val mTeams = teams.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.country.lowercase().contains(q) || it.city.lowercase().contains(q) }
     val mMatches = matches.filter { q.isEmpty() || it.homeTeam.name.lowercase().contains(q) || it.awayTeam.name.lowercase().contains(q) || it.competitionName.lowercase().contains(q) }
     val mComps = competitions.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.country.lowercase().contains(q) }
     val mPlayers = players.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.teamName.lowercase().contains(q) }
@@ -115,10 +121,32 @@ fun SearchScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val noResults = mMatches.isEmpty() && mComps.isEmpty() && mPlayers.isEmpty() && mTournaments.isEmpty() && mNews.isEmpty()
+            val noResults = mTeams.isEmpty() && mMatches.isEmpty() && mComps.isEmpty() && mPlayers.isEmpty() && mTournaments.isEmpty() && mNews.isEmpty()
             if (noResults) {
                 item {
                     EmptyStateView(Icons.Default.Search, "No Results", "No matching tournaments, matches, teams, players, or news yet.")
+                }
+            }
+            if ((scopeFilter == "All" || scopeFilter == "Teams") && mTeams.isNotEmpty()) {
+                item { Text("Teams", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue) }
+                items(mTeams.take(8), key = { "team_${it.id}" }) { tm ->
+                    Surface(
+                        onClick = { onOpenTeam(tm.id, tm.name) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth().testTag("search_team_${tm.id}")
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TeamLogoCircle(tm.name, tm.shortName, tm.logoUrl, tm.primaryColorHex, size = 32.dp, borderWidth = 1.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(tm.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                Text(listOf(tm.city, tm.country).filter { it.isNotBlank() }.joinToString(", ").ifBlank { "Club Profile" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text("VIEW", style = MaterialTheme.typography.labelSmall, color = SgSecondaryBlue)
+                        }
+                    }
                 }
             }
             if ((scopeFilter == "All" || scopeFilter == "Matches") && mMatches.isNotEmpty()) {
@@ -148,7 +176,13 @@ fun SearchScreen(
             if ((scopeFilter == "All" || scopeFilter == "Players") && mPlayers.isNotEmpty()) {
                 item { Text("Players", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue) }
                 items(mPlayers.take(5)) { p ->
-                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        onClick = { onOpenPlayer(p.id, p.name) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             TeamCrestBadge(p.teamName.take(3), p.teamColorHex, 26.dp)
                             Spacer(Modifier.width(8.dp))

@@ -3,6 +3,7 @@ package com.example.data.remote
 import android.content.Context
 import com.example.R
 import com.example.data.model.AuditLogDoc
+import com.example.data.model.BroadcastNotificationDoc
 import com.example.data.model.CompetitionDoc
 import com.example.data.model.MatchStatus
 import com.example.data.model.PlatformMediaDoc
@@ -219,6 +220,21 @@ class SgFootballRepository(
         }
     }
 
+    fun observeBroadcastNotifications(): Flow<List<BroadcastNotificationDoc>> = flow {
+        val uid = requireUserId()
+        val path = "broadcastNotifications"
+        emitAll(
+            db.collection("broadcastNotifications")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(BroadcastNotificationDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        .take(50)
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
     // --- Tournaments ---
     fun observeMyTournaments(userId: String): Flow<List<TournamentDoc>> = flow {
         val uid = requireUserId()
@@ -327,6 +343,22 @@ class SgFootballRepository(
             ref.set(payload).await()
             logAudit(ref.id, uid, listOf(uid), "TOURNAMENT_CREATED", "Created $cleanName ($format)")
             addNotification("Tournament Created", "$cleanName is now saved as $status.", "TOURNAMENT")
+            // Best-effort global broadcast notification (rules restrict broadcast writes to platform admins)
+            if (visibility == "PUBLIC") {
+                runCatching {
+                    db.collection("broadcastNotifications").document().set(
+                        mapOf(
+                            "title" to "New Tournament: $cleanName".take(120),
+                            "body" to "${season.trim().ifBlank { "2026/27" }} · ${country.trim().ifBlank { "International" }} · $format ($status)".take(500),
+                            "category" to "TOURNAMENT",
+                            "audience" to "ALL_USERS",
+                            "targetId" to ref.id,
+                            "createdBy" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
@@ -691,6 +723,77 @@ class SgFootballRepository(
         }
     }
 
+    suspend fun generateNextSwissRound(
+        tournament: TournamentDoc,
+        teams: List<TournamentTeamDoc>,
+        existingMatches: List<TournamentMatchDoc>
+    ): Result<Int> {
+        val path = "tournaments/${tournament.id}/matches"
+        return try {
+            requireUserId()
+            val activeTeamsOnly = teams.filter { it.registrationStatus != "REMOVED" }
+            val nextRound = (existingMatches.maxOfOrNull { it.roundOrder.toInt() } ?: 0) + 1
+            val generated = TournamentEngine.generateSwissNextRound(
+                teams = activeTeamsOnly,
+                existingMatches = existingMatches,
+                roundNumber = nextRound,
+                baseDate = tournament.startDate.ifBlank { "Matchday $nextRound" }
+            )
+            if (generated.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Need at least 2 active teams to generate the next Swiss round."))
+            }
+            val batch = db.batch()
+            val colRef = db.collection("tournaments").document(tournament.id).collection("matches")
+            generated.forEach { f ->
+                val ref = colRef.document()
+                batch.set(
+                    ref,
+                    mapOf(
+                        "ownerId" to tournament.ownerId,
+                        "memberUids" to tournament.memberUids,
+                        "visibility" to tournament.visibility,
+                        "homeTeamId" to f.homeTeamId,
+                        "homeTeamName" to f.homeTeamName,
+                        "homeShort" to f.homeShort,
+                        "homeColorHex" to f.homeColorHex,
+                        "awayTeamId" to f.awayTeamId,
+                        "awayTeamName" to f.awayTeamName,
+                        "awayShort" to f.awayShort,
+                        "awayColorHex" to f.awayColorHex,
+                        "homeScore" to 0,
+                        "awayScore" to 0,
+                        "roundName" to f.roundName,
+                        "roundOrder" to f.roundOrder.toInt(),
+                        "matchday" to f.matchday.toInt(),
+                        "groupName" to f.groupName,
+                        "bracketSlot" to f.bracketSlot.toInt(),
+                        "nextMatchId" to "",
+                        "kickoffDate" to f.kickoffDate,
+                        "kickoffTime" to f.kickoffTime,
+                        "venue" to f.venue,
+                        "referee" to "TBD",
+                        "status" to MatchStatus.SCHEDULED.name,
+                        "minute" to 0,
+                        "tournamentId" to tournament.id,
+                        "homeGlobalTeamId" to f.homeGlobalTeamId,
+                        "awayGlobalTeamId" to f.awayGlobalTeamId,
+                        "notes" to "Swiss Round $nextRound",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            logAudit(tournament.id, tournament.ownerId, tournament.memberUids, "SWISS_ROUND_GENERATED", "Generated Swiss Round $nextRound (${generated.size} matches).")
+            Result.success(generated.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun createManualMatch(
         tournament: TournamentDoc,
         home: TournamentTeamDoc,
@@ -789,6 +892,116 @@ class SgFootballRepository(
         }
     }
 
+    data class MatchDetailsUpdate(
+        val homeTeam: TournamentTeamDoc?,
+        val awayTeam: TournamentTeamDoc?,
+        val roundName: String,
+        val matchday: Int,
+        val groupName: String,
+        val kickoffDate: String,
+        val kickoffTime: String,
+        val venue: String,
+        val referee: String,
+        val status: String
+    )
+
+    suspend fun updateMatchDetails(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        update: MatchDetailsUpdate
+    ): Result<Unit> {
+        val path = "tournaments/${tournament.id}/matches/${match.id}"
+        return try {
+            requireUserId()
+            val allowedStatuses = setOf(
+                MatchStatus.SCHEDULED.name,
+                MatchStatus.POSTPONED.name,
+                MatchStatus.CANCELLED.name
+            )
+            val safeStatus = update.status.uppercase().takeIf { it in allowedStatuses } ?: match.status
+            val isPreMatch = match.status in allowedStatuses
+
+            val updates = mutableMapOf<String, Any>(
+                "roundName" to update.roundName.trim().ifBlank { "Matchday ${update.matchday.coerceAtLeast(1)}" }.take(60),
+                "roundOrder" to update.matchday.coerceIn(0, 100),
+                "matchday" to update.matchday.coerceIn(0, 100),
+                "groupName" to update.groupName.trim().take(40),
+                "kickoffDate" to update.kickoffDate.trim().take(32),
+                "kickoffTime" to update.kickoffTime.trim().ifBlank { "19:00" }.take(16),
+                "venue" to update.venue.trim().ifBlank { "Main Stadium" }.take(100),
+                "referee" to update.referee.trim().ifBlank { "TBD" }.take(80),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            if (isPreMatch && update.homeTeam != null && update.awayTeam != null) {
+                require(update.homeTeam.id != update.awayTeam.id) { "Home and away teams must be different." }
+                updates["homeTeamId"] = update.homeTeam.id
+                updates["homeTeamName"] = update.homeTeam.name
+                updates["homeShort"] = update.homeTeam.shortName
+                updates["homeColorHex"] = update.homeTeam.primaryColorHex
+                updates["homeGlobalTeamId"] = update.homeTeam.globalTeamId
+                updates["awayTeamId"] = update.awayTeam.id
+                updates["awayTeamName"] = update.awayTeam.name
+                updates["awayShort"] = update.awayTeam.shortName
+                updates["awayColorHex"] = update.awayTeam.primaryColorHex
+                updates["awayGlobalTeamId"] = update.awayTeam.globalTeamId
+            }
+
+            if (isPreMatch) {
+                updates["status"] = safeStatus
+                updates["matchStatus"] = safeStatus
+                updates["matchPhase"] = when (safeStatus) {
+                    MatchStatus.POSTPONED.name -> "POSTPONED"
+                    MatchStatus.CANCELLED.name -> "CANCELLED"
+                    else -> "NOT_STARTED"
+                }
+            }
+
+            db.collection("tournaments").document(tournament.id).collection("matches").document(match.id)
+                .update(updates)
+                .await()
+
+            val hLabel = if (isPreMatch && update.homeTeam != null) update.homeTeam.shortName else match.homeShort
+            val aLabel = if (isPreMatch && update.awayTeam != null) update.awayTeam.shortName else match.awayShort
+            val action = if (safeStatus != match.status) "MATCH_STATUS_CHANGED" else "MATCH_UPDATED"
+            logAudit(
+                tournament.id, tournament.ownerId, tournament.memberUids,
+                action,
+                "$hLabel vs $aLabel (${updates["roundName"]} · ${updates["kickoffDate"]} ${updates["kickoffTime"]}) [$safeStatus]"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMatch(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc
+    ): Result<Unit> {
+        val path = "tournaments/${tournament.id}/matches/${match.id}"
+        return try {
+            requireUserId()
+            db.collection("tournaments").document(tournament.id).collection("matches").document(match.id)
+                .delete()
+                .await()
+            logAudit(
+                tournament.id, tournament.ownerId, tournament.memberUids,
+                "MATCH_DELETED",
+                "Deleted ${match.homeShort} vs ${match.awayShort} (${match.roundName})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun addTournamentNews(
         tournament: TournamentDoc,
         title: String,
@@ -816,6 +1029,23 @@ class SgFootballRepository(
                 )
             ).await()
             logAudit(tournament.id, tournament.ownerId, tournament.memberUids, "NEWS_PUBLISHED", "Published: ${title.take(60)}")
+            // Best-effort follower broadcast for tournament news
+            val uid = auth.currentUser?.uid
+            if (uid != null && tournament.visibility == "PUBLIC") {
+                runCatching {
+                    db.collection("broadcastNotifications").document().set(
+                        mapOf(
+                            "title" to title.trim().ifBlank { "${tournament.name} Update" }.take(120),
+                            "body" to summary.trim().ifBlank { content.trim().ifBlank { "New tournament update published." } }.take(500),
+                            "category" to "NEWS",
+                            "audience" to "TOURNAMENT_FOLLOWERS",
+                            "targetId" to tournament.id,
+                            "createdBy" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

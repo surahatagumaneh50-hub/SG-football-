@@ -88,11 +88,14 @@ fun TournamentDetailScreen(
     media: List<TournamentMediaDoc>,
     onBack: () -> Unit,
     onOpenAdmin: () -> Unit,
-    onPostMessage: (String) -> Unit
+    onPostMessage: (String) -> Unit,
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> },
+    onOpenMatch: (matchId: String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
-    val tabs = listOf("Overview", "Matches", "Rounds", "Standings", "Teams", "Players", "Statistics", "Media", "News", "Information")
+    val tabs = listOf("Overview", "Matches", "Rounds", "Bracket", "Standings", "Teams", "Players", "Statistics", "Media", "News", "Information")
     var selectedTab by remember { mutableIntStateOf(0) }
     var showQrDialog by remember { mutableStateOf(false) }
 
@@ -242,7 +245,7 @@ fun TournamentDetailScreen(
                         }
                     } else {
                         items(matches, key = { it.id }) { m ->
-                            TournamentMatchRow(m)
+                            TournamentMatchRow(m, onClick = { onOpenMatch("${tournament.id}:${m.id}") })
                         }
                     }
                 }
@@ -255,11 +258,43 @@ fun TournamentDetailScreen(
                             item {
                                 Text(roundName, style = MaterialTheme.typography.titleMedium, color = SgPrimaryBlue, modifier = Modifier.padding(top = 6.dp))
                             }
-                            items(roundMatches, key = { it.id }) { m -> TournamentMatchRow(m) }
+                            items(roundMatches, key = { it.id }) { m -> TournamentMatchRow(m, onClick = { onOpenMatch("${tournament.id}:${m.id}") }) }
                         }
                     }
                 }
-                3 -> { // Standings
+                3 -> { // Bracket & Calendar
+                    item {
+                        Text("Tournament Bracket", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+                        Spacer(Modifier.height(6.dp))
+                        com.example.ui.components.KnockoutBracketViewer(
+                            matches = matches,
+                            onOpenMatch = { m -> onOpenMatch("${tournament.id}:${m.id}") }
+                        )
+                    }
+                    item {
+                        val conflicts = remember(matches, teams, tournament.doubleRoundRobin) {
+                            TournamentEngine.detectFixtureConflicts(
+                                matches = matches,
+                                teams = teams.filter { it.registrationStatus != "REMOVED" },
+                                doubleRoundRobin = tournament.doubleRoundRobin
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("Schedule Validation", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+                        Spacer(Modifier.height(6.dp))
+                        com.example.ui.components.FixtureConflictWarningsPanel(conflicts)
+                    }
+                    item {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Fixture Calendar", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+                        Spacer(Modifier.height(6.dp))
+                        com.example.ui.components.FixtureCalendarView(
+                            matches = matches,
+                            onOpenMatch = { m -> onOpenMatch("${tournament.id}:${m.id}") }
+                        )
+                    }
+                }
+                4 -> { // Standings
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Live Calculated Table", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
@@ -285,13 +320,19 @@ fun TournamentDetailScreen(
                         item { StandingsTableCard(standings) }
                     }
                 }
-                4 -> { // Teams
+                5 -> { // Teams
                     val activeTeamsList = teams.filter { it.registrationStatus != "REMOVED" }
                     if (activeTeamsList.isEmpty()) {
                         item { EmptyStateView(Icons.Default.Groups, "No Teams Registered", "Register or connect teams inside the Tournament Admin Dashboard.") }
                     } else {
                         items(activeTeamsList, key = { it.id }) { team ->
-                            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                onClick = { onOpenTeam(team.globalTeamId.ifBlank { team.id }, team.name) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     TeamCrestBadge(team.shortName, team.primaryColorHex, 40.dp)
                                     Spacer(Modifier.width(12.dp))
@@ -310,12 +351,18 @@ fun TournamentDetailScreen(
                         }
                     }
                 }
-                5 -> { // Players
+                6 -> { // Players
                     if (players.isEmpty()) {
                         item { EmptyStateView(Icons.Default.Groups, "No Players Registered", "Register squad players inside the Admin Dashboard.") }
                     } else {
                         items(players, key = { it.id }) { p ->
-                            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                onClick = { onOpenPlayer(p.globalPlayerId.ifBlank { p.id }, p.fullName) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(36.dp).background(SgAccentBlue.copy(alpha = 0.25f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                                         Text("#${p.shirtNumber}", style = MaterialTheme.typography.labelLarge, color = SgPrimaryBlue)
@@ -332,7 +379,7 @@ fun TournamentDetailScreen(
                         }
                     }
                 }
-                6 -> { // Statistics
+                7 -> { // Statistics
                     if (players.isEmpty()) {
                         item { EmptyStateView(Icons.Default.EmojiEvents, "No Statistics Yet", "Player stats and Golden Boot / Golden Glove awards appear after matches are recorded.") }
                     } else {
@@ -350,7 +397,13 @@ fun TournamentDetailScreen(
                             }
                         }
                         items(players.sortedByDescending { it.goals + it.assists }) { p ->
-                            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                onClick = { onOpenPlayer(p.globalPlayerId.ifBlank { p.id }, p.fullName) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(p.fullName, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
@@ -362,7 +415,7 @@ fun TournamentDetailScreen(
                         }
                     }
                 }
-                7 -> { // Media
+                8 -> { // Media
                     if (media.isEmpty()) {
                         item { EmptyStateView(Icons.Default.PhotoLibrary, "No Media Items Yet", "Add HTTPS photo or highlight video links in the Admin Dashboard.") }
                     } else {
@@ -378,7 +431,7 @@ fun TournamentDetailScreen(
                         }
                     }
                 }
-                8 -> { // News
+                9 -> { // News
                     if (news.isEmpty()) {
                         item { EmptyStateView(Icons.Default.Share, "No Announcements Yet", "Publish official tournament news in the Admin Dashboard.") }
                     } else {
@@ -396,7 +449,7 @@ fun TournamentDetailScreen(
                         }
                     }
                 }
-                9 -> { // Information
+                10 -> { // Information
                     item {
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -429,10 +482,10 @@ private fun QuickCountCard(label: String, value: String, color: Color, modifier:
 }
 
 @Composable
-private fun TournamentMatchRow(m: TournamentMatchDoc) {
+private fun TournamentMatchRow(m: TournamentMatchDoc, onClick: () -> Unit = {}) {
     val status = MatchStatus.fromRaw(m.status)
     val clockSnap = com.example.ui.components.rememberMatchClockSnapshot(m)
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("${m.roundName} · ${m.venue}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1)

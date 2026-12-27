@@ -22,9 +22,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.foundation.layout.size
+import com.example.data.remote.SgFootballRepository
+import com.example.ui.components.EditMatchDetailsDialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -107,6 +110,8 @@ fun TournamentAdminScreen(
     onUpdatePlayerStats: (TournamentPlayerDoc, Int, Int, Int, Int, Int, Int, Int, Double) -> Unit,
     onGenerateFixtures: () -> Unit,
     onUpdateMatchResult: (TournamentMatchDoc, Int, Int, String, Int, String) -> Unit,
+    onUpdateMatchDetails: (TournamentMatchDoc, SgFootballRepository.MatchDetailsUpdate, () -> Unit) -> Unit = { _, _, cb -> cb() },
+    onDeleteMatch: (TournamentMatchDoc, () -> Unit) -> Unit = { _, cb -> cb() },
     onMatchControl: (TournamentMatchDoc, com.example.domain.MatchControlAction) -> Unit = { _, _ -> },
     onSetStoppage: (TournamentMatchDoc, Int) -> Unit = { _, _ -> },
     onQuickGoal: (TournamentMatchDoc, com.example.ui.components.QuickGoalSubmission) -> Unit = { _, _ -> },
@@ -144,7 +149,9 @@ fun TournamentAdminScreen(
     onRevokeAdmin: (uid: String) -> Unit,
     onUpdateRequirePlayerApproval: (Boolean) -> Unit,
     onUpdateStatus: (String) -> Unit,
-    onDeleteTournament: () -> Unit
+    onDeleteTournament: () -> Unit,
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onBack)
     val tabs = listOf("Teams", "Players", "Fixtures", "Roles", "News/Media", "Audit", "Settings")
@@ -152,9 +159,27 @@ fun TournamentAdminScreen(
     var teamMode by remember { mutableStateOf("EXISTING") }
     var playerMode by remember { mutableStateOf("EXISTING") }
     var editingMatch by remember { mutableStateOf<TournamentMatchDoc?>(null) }
+    var editingMatchDetailsId by remember { mutableStateOf<String?>(null) }
     var editingSquadPlayer by remember { mutableStateOf<TournamentPlayerDoc?>(null) }
     var teamToRemove by remember { mutableStateOf<Pair<TournamentTeamDoc, Int>?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+
+    editingMatchDetailsId?.let { targetId ->
+        val m = matches.firstOrNull { it.id == targetId }
+        if (m != null) {
+            EditMatchDetailsDialog(
+                match = m,
+                teams = teams,
+                allMatches = matches,
+                isBusy = isBusy,
+                onDismiss = { editingMatchDetailsId = null },
+                onSave = { upd -> onUpdateMatchDetails(m, upd) { editingMatchDetailsId = null } },
+                onDelete = { onDeleteMatch(m) { editingMatchDetailsId = null } }
+            )
+        } else {
+            editingMatchDetailsId = null
+        }
+    }
 
     if (teamToRemove != null) {
         val (tm, playedCount) = teamToRemove!!
@@ -324,6 +349,21 @@ fun TournamentAdminScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(if (matchLineups.isNotEmpty()) "LINEUP" else "CREATE LINEUP", maxLines = 1, style = MaterialTheme.typography.labelSmall)
                         }
+                        OutlinedButton(
+                            onClick = {
+                                editingMatch = null
+                                editingMatchDetailsId = m.id
+                            },
+                            enabled = !isBusy,
+                            border = BorderStroke(1.dp, SgWarningYellow.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SgWarningYellow),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("tourn_edit_match_details_button")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("EDIT DETAILS", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        }
                         if (m.status == "LIVE") {
                             Button(
                                 onClick = { showSubstitutionDialog = true },
@@ -466,7 +506,8 @@ fun TournamentAdminScreen(
                     onCreateGlobalTeamAndRegister = onCreateGlobalTeamAndRegister,
                     onLinkExistingTeam = onLinkExistingTeam,
                     onBulkImport = onBulkImportTeams,
-                    onRequestRemoveTeam = { tm, played -> teamToRemove = tm to played }
+                    onRequestRemoveTeam = { tm, played -> teamToRemove = tm to played },
+                    onOpenTeam = onOpenTeam
                 )
                 1 -> connectedPlayersTabContent(
                     tournament = tournament,
@@ -482,7 +523,8 @@ fun TournamentAdminScreen(
                     onAddGoal = { p ->
                         onUpdatePlayerStats(p, (p.goals + 1).toInt(), p.assists.toInt(), (p.appearances + 1).toInt(), p.yellowCards.toInt(), p.redCards.toInt(), p.cleanSheets.toInt(), p.saves.toInt(), p.rating)
                     },
-                    onRemovePlayerFromSquad = onRemovePlayerFromSquad
+                    onRemovePlayerFromSquad = onRemovePlayerFromSquad,
+                    onOpenPlayer = onOpenPlayer
                 )
                 2 -> { // Fixtures
                     val activeTeamCount = teams.count { it.registrationStatus != "REMOVED" }
@@ -504,15 +546,33 @@ fun TournamentAdminScreen(
                     items(matches, key = { it.id }) { m ->
                         val clockSnap = com.example.ui.components.rememberMatchClockSnapshot(m)
                         Surface(onClick = { editingMatch = m }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("${m.homeShort} vs ${m.awayShort} (${m.roundName})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        com.example.ui.components.LiveClockBadge(snapshot = clockSnap, compact = true)
-                                        Text("Tap for clock & score", style = MaterialTheme.typography.bodySmall, color = SgSecondaryBlue)
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${m.homeShort} vs ${m.awayShort} (${m.roundName})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                        Text("${m.kickoffDate} ${m.kickoffTime} · ${m.venue.ifBlank { "Venue TBD" }} · Ref: ${m.referee.ifBlank { "TBD" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("${m.homeScore} - ${m.awayScore}", style = MaterialTheme.typography.titleMedium, color = SgSuccessGreen)
+                                }
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    com.example.ui.components.LiveClockBadge(snapshot = clockSnap, compact = true)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(
+                                            onClick = { editingMatchDetailsId = m.id },
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Edit match details", modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Edit")
+                                        }
+                                        TextButton(
+                                            onClick = { editingMatch = m },
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Text("Clock & Score", color = SgSecondaryBlue)
+                                        }
                                     }
                                 }
-                                Text("${m.homeScore} - ${m.awayScore}", style = MaterialTheme.typography.titleMedium, color = SgSuccessGreen)
                             }
                         }
                     }

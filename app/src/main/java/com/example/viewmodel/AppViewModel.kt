@@ -1,11 +1,13 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.LocalAppPreferences
 import com.example.data.local.PreferencesManager
 import com.example.data.model.AuditLogDoc
+import com.example.data.model.BroadcastNotificationDoc
 import com.example.data.model.CompetitionInfo
 import com.example.data.model.FeaturedBannerItem
 import com.example.data.model.GlobalPlayerDoc
@@ -30,6 +32,7 @@ import com.example.data.remote.ConnectedRegistryRepository
 import com.example.data.remote.FootballDataProvider
 import com.example.data.remote.OriginalOnlyFootballDataAdapter
 import com.example.data.remote.SgFootballRepository
+import com.example.notifications.SgNotificationManager
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -97,6 +100,19 @@ class SgFootballViewModel(
                 val fs = error.unwrapFirestoreError()
                 if (fs == null && error is CancellationException) throw error
                 Log.w(TAG, "Notifications stream error", fs ?: error)
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    } else {
+        MutableStateFlow(emptyList())
+    }
+
+    val broadcastNotifications: StateFlow<List<BroadcastNotificationDoc>> = if (isAuthenticated) {
+        repository!!.observeBroadcastNotifications()
+            .catch { error ->
+                val fs = error.unwrapFirestoreError()
+                if (fs == null && error is CancellationException) throw error
+                Log.w(TAG, "Broadcast notifications stream error", fs ?: error)
                 emit(emptyList())
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -444,6 +460,12 @@ class SgFootballViewModel(
         }
     }
 
+    fun setNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setNotificationsEnabled(enabled)
+        }
+    }
+
     fun setNotifyToggle(type: String, value: Boolean) {
         viewModelScope.launch {
             preferencesManager.setNotifyToggle(type, value)
@@ -452,9 +474,12 @@ class SgFootballViewModel(
                     "goals" -> "notifyGoals"
                     "kickoff" -> "notifyKickoff"
                     "cards" -> "notifyCards"
-                    else -> "notifyNews"
+                    "news" -> "notifyNews"
+                    else -> null
                 }
-                repository!!.updateUserProfileFields(mapOf(field to value))
+                if (field != null) {
+                    repository!!.updateUserProfileFields(mapOf(field to value))
+                }
             }
         }
     }
@@ -494,6 +519,55 @@ class SgFootballViewModel(
     fun markNotificationRead(notifId: String) {
         if (!isAuthenticated) return
         viewModelScope.launch { repository!!.markNotificationRead(notifId) }
+    }
+
+    fun markAllNotificationsRead() {
+        if (!isAuthenticated) return
+        val unread = notifications.value.filter { !it.readFlag }
+        if (unread.isEmpty()) return
+        viewModelScope.launch {
+            unread.forEach { n -> repository!!.markNotificationRead(n.id) }
+            postMessage("All notifications marked as read")
+        }
+    }
+
+    fun markBroadcastIdsSeen(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            preferencesManager.markBroadcastIdsSeen(ids)
+        }
+    }
+
+    fun recordBroadcastInInbox(doc: BroadcastNotificationDoc) {
+        if (!isAuthenticated) return
+        viewModelScope.launch {
+            repository!!.addNotification(
+                title = doc.title,
+                body = doc.body,
+                category = SgNotificationManager.toInboxCategory(doc.category)
+            )
+        }
+    }
+
+    fun sendTestPushNotification(context: Context) {
+        val title = "SG Football Alert Test"
+        val body = "Push notifications are active for your favourite clubs, goals, red cards, substitutions, tournaments & news."
+        val shown = SgNotificationManager.showPushNotification(
+            context = context,
+            title = title,
+            body = body,
+            category = "GOAL",
+            notificationKey = "test_${System.currentTimeMillis()}"
+        )
+        if (isAuthenticated) {
+            viewModelScope.launch {
+                repository!!.addNotification(title, body, "TOURNAMENT")
+            }
+        }
+        postMessage(
+            if (shown) "Test push notification sent!"
+            else "Allow notification permission in Settings to display push alerts."
+        )
     }
 
     fun updateDisplayName(name: String) {
@@ -715,6 +789,45 @@ class SgFootballViewModel(
         viewModelScope.launch {
             val res = repository!!.updateMatchResult(tournament, match, homeScore, awayScore, status, minute, notes)
             postMessage(if (res.isSuccess) "Match result saved & standings updated!" else res.exceptionOrNull()?.message ?: "Update failed")
+        }
+    }
+
+    fun updateMatchDetails(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        update: SgFootballRepository.MatchDetailsUpdate,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAuthenticated) return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repository!!.updateMatchDetails(tournament, match, update)
+            _actionBusy.value = false
+            res.onSuccess {
+                postMessage("Match details updated!")
+                onSuccess()
+            }.onFailure {
+                postMessage(it.message ?: "Failed to update match details")
+            }
+        }
+    }
+
+    fun deleteMatch(
+        tournament: TournamentDoc,
+        match: TournamentMatchDoc,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAuthenticated) return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val res = repository!!.deleteMatch(tournament, match)
+            _actionBusy.value = false
+            res.onSuccess {
+                postMessage("Match deleted")
+                onSuccess()
+            }.onFailure {
+                postMessage(it.message ?: "Failed to delete match")
+            }
         }
     }
 
