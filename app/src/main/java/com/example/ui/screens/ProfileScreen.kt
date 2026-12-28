@@ -131,7 +131,11 @@ fun ProfileScreen(
     globalTeams: List<GlobalTeamDoc> = emptyList(),
     globalPlayers: List<GlobalPlayerDoc> = emptyList(),
     onEditPreferencesStep: (Int) -> Unit = {},
-    onResetPreferences: () -> Unit = {}
+    onResetPreferences: () -> Unit = {},
+    identityCardSlot: (@Composable () -> Unit)? = null,
+    myFootballHubSlot: (@Composable () -> Unit)? = null,
+    canOpenPublisherStudio: Boolean = false,
+    onOpenPublisherStudio: () -> Unit = {}
 ) {
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember(userProfile?.displayName, userDisplayName) {
@@ -248,6 +252,25 @@ fun ProfileScreen(
             }
         }
 
+        if (isAuthenticated && identityCardSlot != null) {
+            item {
+                identityCardSlot()
+            }
+        }
+
+        if (isAuthenticated && canOpenPublisherStudio) {
+            item {
+                Button(
+                    onClick = onOpenPublisherStudio,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF1493), contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("profile_open_publisher_button")
+                ) {
+                    Text("OPEN PUBLISHER STUDIO")
+                }
+            }
+        }
+
         item {
             if (!isAuthenticated) {
                 Button(
@@ -348,6 +371,13 @@ fun ProfileScreen(
                     onEditStep = onEditPreferencesStep,
                     onResetPreferences = onResetPreferences
                 )
+            }
+        }
+
+        // QUICK ACCESS, MY COUNTRIES, MY TEAMS & MY PLAYERS (moved from Home)
+        if (myFootballHubSlot != null) {
+            item {
+                myFootballHubSlot()
             }
         }
 

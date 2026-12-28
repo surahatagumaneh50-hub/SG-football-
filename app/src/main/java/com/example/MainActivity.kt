@@ -405,6 +405,47 @@ fun SgFootballAppRoot() {
                             }.getOrNull()
                         } else null
                     }
+                    val communityVm: com.example.viewmodel.CommunityViewModel? = if (uid != null && firebaseReady) {
+                        viewModel(
+                            key = "community_$sessionKey",
+                            factory = viewModelFactory {
+                                initializer {
+                                    val app = checkNotNull(this[APPLICATION_KEY])
+                                    val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                                    com.example.viewmodel.CommunityViewModel(
+                                        profileRepo = com.example.data.remote.CommunityProfileRepository(db),
+                                        pollsRepo = com.example.data.remote.PollsRepository(db),
+                                        fantasyRepo = com.example.data.remote.FantasyRepository(db),
+                                        xpRepo = com.example.data.remote.XpRepository(db),
+                                        currentUserId = uid,
+                                        currentUserName = currentUser?.displayName.orEmpty(),
+                                        currentUserPhoto = currentUser?.photoUrl?.toString().orEmpty()
+                                    )
+                                }
+                            }
+                        )
+                    } else null
+                    val publisherVm: com.example.viewmodel.PublisherViewModel? = if (uid != null && firebaseReady) {
+                        viewModel(
+                            key = "publisher_$sessionKey",
+                            factory = viewModelFactory {
+                                initializer {
+                                    val app = checkNotNull(this[APPLICATION_KEY])
+                                    val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                                    com.example.viewmodel.PublisherViewModel(
+                                        publisherRepo = com.example.data.remote.PublisherRepository(db),
+                                        xpRepo = com.example.data.remote.XpRepository(db),
+                                        currentUserId = uid,
+                                        currentUserName = currentUser?.displayName.orEmpty(),
+                                        currentUserPhoto = currentUser?.photoUrl?.toString().orEmpty()
+                                    )
+                                }
+                            }
+                        )
+                    } else null
+                    val teamMgmtVm: com.example.viewmodel.TeamManagementViewModel? = if (uid != null && firebaseReady) {
+                        viewModel(key = "team_mgmt_$sessionKey")
+                    } else null
                     SgFootballMainShell(
                         viewModel = vm,
                         creatorViewModel = creatorVm,
@@ -413,6 +454,9 @@ fun SgFootballAppRoot() {
                         aiStudioViewModel = aiStudioVm,
                         predictionsViewModel = predictionsVm,
                         onboardingViewModel = onboardingVm,
+                        communityViewModel = communityVm,
+                        publisherViewModel = publisherVm,
+                        teamMgmtViewModel = teamMgmtVm,
                         adsRepo = adsRepo,
                         strings = strings,
                         userEmail = currentUser?.email,
@@ -447,6 +491,9 @@ private fun SgFootballMainShell(
     aiStudioViewModel: AiStudioViewModel,
     predictionsViewModel: PredictionsViewModel,
     onboardingViewModel: OnboardingViewModel,
+    communityViewModel: com.example.viewmodel.CommunityViewModel?,
+    publisherViewModel: com.example.viewmodel.PublisherViewModel?,
+    teamMgmtViewModel: com.example.viewmodel.TeamManagementViewModel?,
     adsRepo: AdsRepository?,
     strings: com.example.data.local.AppStrings,
     userEmail: String?,
@@ -527,6 +574,57 @@ private fun SgFootballMainShell(
     var predictionDialogMatch by remember { mutableStateOf<com.example.data.model.MatchDetailItem?>(null) }
     var editPreferencesStep by remember { mutableStateOf<Int?>(null) }
     var sessionOnboardingDismissed by rememberSaveable { mutableStateOf(false) }
+    var showQuizDialog by remember { mutableStateOf(false) }
+
+    val communityStatus = communityViewModel?.statusMessage?.collectAsStateWithLifecycle()?.value
+    val publisherStatus = publisherViewModel?.statusMessage?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(communityStatus) {
+        if (communityStatus != null) {
+            snackbarHostState.showSnackbar(communityStatus)
+            communityViewModel?.clearStatus()
+        }
+    }
+    LaunchedEffect(publisherStatus) {
+        if (publisherStatus != null) {
+            snackbarHostState.showSnackbar(publisherStatus)
+            publisherViewModel?.clearStatus()
+        }
+    }
+
+    val tmStatusMsg by (teamMgmtViewModel?.statusMessage ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsStateWithLifecycle()
+    val tmMembers by (teamMgmtViewModel?.teamMembers ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsStateWithLifecycle()
+    val tmInvitations by (teamMgmtViewModel?.teamInvitations ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsStateWithLifecycle()
+    val tmSecurityCodes by (teamMgmtViewModel?.teamSecurityCodes ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsStateWithLifecycle()
+    val tmRequests by (teamMgmtViewModel?.teamRequests ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsStateWithLifecycle()
+    val tmNews by (teamMgmtViewModel?.teamNews ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsStateWithLifecycle()
+    val tmActivityLogs by (teamMgmtViewModel?.teamActivityLogs ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsStateWithLifecycle()
+    val tmUserResults by (teamMgmtViewModel?.userSearchResults ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsStateWithLifecycle()
+    val tmGeneratedCode by (teamMgmtViewModel?.lastGeneratedCode ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsStateWithLifecycle()
+    val tmMyMemberships by (teamMgmtViewModel?.myTeamMemberships ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsStateWithLifecycle()
+
+    LaunchedEffect(tmStatusMsg) {
+        if (tmStatusMsg != null) {
+            snackbarHostState.showSnackbar(tmStatusMsg!!)
+            teamMgmtViewModel?.clearStatusMessage()
+        }
+    }
+    LaunchedEffect(userEmail, teamMgmtViewModel) {
+        teamMgmtViewModel?.bindCurrentUser()
+    }
+    LaunchedEffect(currentRoute, adminAccessState, teamMgmtViewModel) {
+        if (currentRoute == "admin" && adminAccessState is AdminAccessState.Authorized) {
+            teamMgmtViewModel?.bindAdminStreams()
+        }
+    }
+
+    val canOpenPublisherStudio = authorizedAdmin != null && (
+        authorizedAdmin.isPrimaryOwner ||
+            authorizedAdmin.role == com.example.data.model.PlatformAdminRole.SUPER_ADMIN ||
+            authorizedAdmin.role == com.example.data.model.PlatformAdminRole.PUBLISHER ||
+            authorizedAdmin.role == com.example.data.model.PlatformAdminRole.MEDIA_MANAGER ||
+            com.example.data.model.PublisherPermissions.VIEW_DASHBOARD in authorizedAdmin.effectivePermissions ||
+            com.example.data.model.PublisherPermissions.CREATE_NEWS in authorizedAdmin.effectivePermissions
+        )
 
     LaunchedEffect(predictionSnack) {
         if (predictionSnack != null) {
@@ -783,8 +881,18 @@ private fun SgFootballMainShell(
     val isSubScreen = currentRoute in listOf(
         "match_detail", "create_tournament", "tournament_detail", "tournament_admin",
         "search", "admin", "become_creator", "creator_wizard", "creator_dashboard",
-        "org_members", "org_public", "team_detail", "edit_team", "player_detail", "edit_player"
+        "org_members", "org_public", "team_detail", "team_management", "edit_team", "player_detail", "edit_player",
+        "polls", "fantasy", "publisher"
     )
+
+    if (showQuizDialog) {
+        com.example.ui.screens.FootballQuizDialog(
+            onDismiss = { showQuizDialog = false },
+            onQuizCompleted = { qId, qTitle, correct, total ->
+                communityViewModel?.completeQuiz(qId, qTitle, correct, total)
+            }
+        )
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -796,9 +904,14 @@ private fun SgFootballMainShell(
                 buildList {
                     add("home" to strings.navHome)
                     add("matches" to strings.navMatches)
+                    add("polls" to "Daily Polls")
+                    add("fantasy" to "SG Fantasy Football")
                     add("tournaments" to strings.navTournaments)
                     add("predictions" to "Predictions")
                     add("creator_dashboard" to "Creator Dashboard")
+                    if (canOpenPublisherStudio) {
+                        add("publisher" to "Publisher Studio")
+                    }
                     add("live_tv" to strings.navLiveTv)
                     add("news" to strings.navNews)
                     add("search" to "Global Search")
@@ -1158,9 +1271,18 @@ private fun SgFootballMainShell(
                                             onRevokeAdmin = { uid -> viewModel.revokeTournamentAdmin(t, uid) },
                                             onUpdateRequirePlayerApproval = { req -> viewModel.updateRequirePlayerApproval(t, req) },
                                             onUpdateStatus = { st -> viewModel.updateTournamentStatus(t, st) },
+                                            onUpdateLivePreview = { enabled, streamUrl, msg, slug ->
+                                                viewModel.updateTournamentLivePreview(t, enabled, streamUrl, msg, slug)
+                                            },
                                             onDeleteTournament = { viewModel.deleteTournament(t.id) { currentRoute = "tournaments" } },
                                             onOpenTeam = ::openTeamProfile,
-                                            onOpenPlayer = ::openPlayerProfile
+                                            onOpenPlayer = ::openPlayerProfile,
+                                            onRequestGlobalTeamRegistration = if (teamMgmtViewModel != null) {
+                                                { globalTeam, msg, code ->
+                                                    val orgName = myOrganizations.firstOrNull { it.id == t.organizationId }?.name.orEmpty()
+                                                    teamMgmtViewModel.submitRegistrationRequest(t, globalTeam, orgName, msg, code)
+                                                }
+                                            } else null
                                         )
                                     }
                                 }
@@ -1177,12 +1299,74 @@ private fun SgFootballMainShell(
                                     }
                                     LiveTvScreen(channels = liveChannels, onOpenOfficialUrl = ::openUrl)
                                 }
-                                "news" -> NewsScreen(
-                                    articles = originalNews,
-                                    activeAds = activeAds,
-                                    onAdImpression = handleAdImpression,
-                                    onAdClick = handleAdClick
-                                )
+                                "polls" -> {
+                                    val pollsList = communityViewModel?.publicPolls?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val votesMap = communityViewModel?.myPollVotes?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    com.example.ui.screens.PollsScreen(
+                                        polls = pollsList,
+                                        myVotes = votesMap,
+                                        favoriteTeamIds = onboardingPrefs?.favoriteTeamIds?.toSet().orEmpty(),
+                                        favoritePlayerIds = onboardingPrefs?.favoritePlayerIds?.toSet().orEmpty(),
+                                        onBack = { currentRoute = "home" },
+                                        onVote = { poll, opt -> communityViewModel?.votePoll(poll, opt) },
+                                        onReportPoll = { pollId, reason -> communityViewModel?.reportContent("POLL", pollId, reason) }
+                                    )
+                                }
+                                "fantasy" -> {
+                                    val fComps = communityViewModel?.fantasyCompetitions?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val fGws = communityViewModel?.fantasyGameweeks?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val fRules = communityViewModel?.fantasyScoringRules?.collectAsStateWithLifecycle()?.value
+                                        ?: com.example.data.model.FantasyScoringRulesDoc()
+                                    val fTeams = communityViewModel?.allFantasyTeams?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    com.example.ui.screens.FantasyScreen(
+                                        currentUserId = userProfile?.userId.orEmpty(),
+                                        competitions = fComps,
+                                        gameweeks = fGws,
+                                        scoringRules = fRules,
+                                        allTeams = fTeams,
+                                        globalPlayers = globalPlayers,
+                                        onBack = { currentRoute = "home" },
+                                        onSaveTeam = { team -> communityViewModel?.saveFantasyTeam(team) }
+                                    )
+                                }
+                                "publisher" -> {
+                                    val myArt = publisherViewModel?.myArticles?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val myVid = publisherViewModel?.myVideos?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val myImg = publisherViewModel?.myImages?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val upProg = publisherViewModel?.uploadProgress?.collectAsStateWithLifecycle()?.value ?: 0f
+                                    val canDirect = authorizedAdmin?.isPrimaryOwner == true ||
+                                        authorizedAdmin?.role == com.example.data.model.PlatformAdminRole.SUPER_ADMIN ||
+                                        (authorizedAdmin?.effectivePermissions?.contains(com.example.data.model.PublisherPermissions.PUBLISH_DIRECT) == true)
+                                    com.example.ui.screens.publisher.PublisherDashboardScreen(
+                                        myArticles = myArt,
+                                        myVideos = myVid,
+                                        myImages = myImg,
+                                        canPublishDirect = canDirect,
+                                        uploadProgress = upProg,
+                                        onBack = { currentRoute = "profile" },
+                                        onSaveArticle = { art, st, uri -> publisherViewModel?.saveArticle(art, st, uri) },
+                                        onUploadImage = { t, c, cat, uri -> publisherViewModel?.uploadEditorialImage(t, c, cat, uri) },
+                                        onAddVideo = { t, d, cat, v, th -> publisherViewModel?.addVideo(t, d, cat, v, th) }
+                                    )
+                                }
+                                "news" -> {
+                                    val pubArticles = publisherViewModel?.publishedArticles?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val bookmarks = publisherViewModel?.bookmarkedArticleIds?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    NewsScreen(
+                                        articles = originalNews,
+                                        activeAds = activeAds,
+                                        onAdImpression = handleAdImpression,
+                                        onAdClick = handleAdClick,
+                                        publisherArticles = pubArticles,
+                                        bookmarkedIds = bookmarks,
+                                        favoriteTeamIds = onboardingPrefs?.favoriteTeamIds?.toSet().orEmpty(),
+                                        favoritePlayerIds = onboardingPrefs?.favoritePlayerIds?.toSet().orEmpty(),
+                                        onToggleBookmark = { art -> publisherViewModel?.toggleBookmark(art) },
+                                        onOpenArticle = { art -> publisherViewModel?.recordArticleView(art.id) },
+                                        canOpenPublisherStudio = canOpenPublisherStudio,
+                                        onOpenPublisherStudio = { currentRoute = "publisher" }
+                                    )
+                                }
                                 "search" -> {
                                     val pubList = (publicTournamentsState as? UiState.Success)?.data ?: emptyList()
                                     val myList = (myTournamentsState as? UiState.Success)?.data ?: emptyList()
@@ -1254,6 +1438,108 @@ private fun SgFootballMainShell(
                                             onboardingViewModel.resetOnboarding {
                                                 sessionOnboardingDismissed = false
                                                 editPreferencesStep = null
+                                            }
+                                        },
+                                        canOpenPublisherStudio = canOpenPublisherStudio,
+                                        onOpenPublisherStudio = { currentRoute = "publisher" },
+                                        myFootballHubSlot = {
+                                            val favCountries = remember(activeCountries, onboardingPrefs?.favoriteCountryIds) {
+                                                val ids = onboardingPrefs?.favoriteCountryIds.orEmpty()
+                                                activeCountries.filter { it.effectiveId in ids || it.id in ids }
+                                            }
+                                            val favTeams = remember(globalTeams, onboardingPrefs?.favoriteTeamIds) {
+                                                val ids = onboardingPrefs?.favoriteTeamIds.orEmpty()
+                                                globalTeams.filter { it.id in ids }
+                                            }
+                                            val favPlayers = remember(globalPlayers, onboardingPrefs?.favoritePlayerIds) {
+                                                val ids = onboardingPrefs?.favoritePlayerIds.orEmpty()
+                                                globalPlayers.filter { it.id in ids }
+                                            }
+                                            if (favCountries.isNotEmpty() || favTeams.isNotEmpty() || favPlayers.isNotEmpty()) {
+                                                androidx.compose.material3.Surface(
+                                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                                        com.example.ui.components.PersonalizedQuickAccessSection(
+                                                            favTeams = favTeams,
+                                                            favPlayers = favPlayers,
+                                                            onOpenTeam = ::openTeamProfile,
+                                                            onOpenPlayer = ::openPlayerProfile,
+                                                            onEditPreferences = { editPreferencesStep = 0 }
+                                                        )
+                                                        if (favCountries.isNotEmpty()) {
+                                                            com.example.ui.components.PersonalizedMyCountriesSection(
+                                                                countries = favCountries,
+                                                                competitions = competitions,
+                                                                matches = originalMatches,
+                                                                onOpenLeague = { compId -> selectedCompFilter = compId; currentRoute = "matches" },
+                                                                onOpenMatch = { id -> selectedMatchId = id; currentRoute = "match_detail" },
+                                                                onEditCountries = { editPreferencesStep = 0 }
+                                                            )
+                                                        }
+                                                        com.example.ui.components.PersonalizedMyTeamsSection(
+                                                            favTeams = favTeams,
+                                                            matches = originalMatches,
+                                                            news = originalNews,
+                                                            onOpenTeam = ::openTeamProfile,
+                                                            onOpenMatch = { id -> selectedMatchId = id; currentRoute = "match_detail" },
+                                                            onOpenNews = { currentRoute = "news" },
+                                                            onEditTeams = { editPreferencesStep = 1 }
+                                                        )
+                                                        com.example.ui.components.PersonalizedMyPlayersSection(
+                                                            favPlayers = favPlayers,
+                                                            onOpenPlayer = ::openPlayerProfile,
+                                                            onEditPlayers = { editPreferencesStep = 2 }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        identityCardSlot = communityViewModel?.let { cvm ->
+                                            {
+                                                val idProf by cvm.myPublicProfile.collectAsStateWithLifecycle()
+                                                val idDir by cvm.publicDirectory.collectAsStateWithLifecycle()
+                                                val idFollowing by cvm.following.collectAsStateWithLifecycle()
+                                                val idFollowers by cvm.followers.collectAsStateWithLifecycle()
+                                                val idBlocked by cvm.blockedUsers.collectAsStateWithLifecycle()
+                                                val idXp by cvm.myXp.collectAsStateWithLifecycle()
+                                                val idXpCfg by cvm.xpConfig.collectAsStateWithLifecycle()
+                                                val idBadges by cvm.myAchievements.collectAsStateWithLifecycle()
+                                                val idBadgeDefs by cvm.badgeDefinitions.collectAsStateWithLifecycle()
+                                                val idTx by cvm.myXpTransactions.collectAsStateWithLifecycle()
+                                                val allFantasy by cvm.allFantasyTeams.collectAsStateWithLifecycle()
+                                                val myUid = userProfile?.userId.orEmpty()
+                                                com.example.ui.screens.community.FootballIdentityCard(
+                                                    profile = idProf,
+                                                    fallbackName = userProfile?.displayName?.ifBlank { userDisplayName.orEmpty() } ?: userDisplayName.orEmpty(),
+                                                    fallbackPhoto = userProfile?.photoUrl?.ifBlank { userPhotoUrl } ?: userPhotoUrl,
+                                                    xp = idXp,
+                                                    xpConfig = idXpCfg,
+                                                    followersCount = idFollowers.size,
+                                                    followingCount = idFollowing.size,
+                                                    badges = idBadges,
+                                                    badgeDefs = idBadgeDefs,
+                                                    transactions = idTx,
+                                                    globalTeams = globalTeams,
+                                                    globalPlayers = globalPlayers,
+                                                    favoriteTeamIds = onboardingPrefs?.favoriteTeamIds.orEmpty(),
+                                                    favoritePlayerIds = onboardingPrefs?.favoritePlayerIds.orEmpty(),
+                                                    myFantasyTeams = allFantasy.filter { it.userId == myUid },
+                                                    publicDirectory = idDir,
+                                                    followingList = idFollowing,
+                                                    blockedList = idBlocked,
+                                                    onSaveIdentity = cvm::saveIdentityProfile,
+                                                    onToggleFollow = cvm::toggleFollow,
+                                                    onBlockUser = cvm::blockUser,
+                                                    onUnblockUser = cvm::unblockUser,
+                                                    onReportUser = { uidTarget, reason -> cvm.reportContent("USER", uidTarget, reason) },
+                                                    onOpenQuiz = { showQuizDialog = true },
+                                                    onOpenPolls = { currentRoute = "polls" },
+                                                    onOpenFantasy = { currentRoute = "fantasy" }
+                                                )
                                             }
                                         }
                                     )
@@ -1331,7 +1617,13 @@ private fun SgFootballMainShell(
                                                 creatorViewModel.createCustomRole(org, name, desc, perms)
                                             },
                                             onRemoveMember = { m -> creatorViewModel.removeMember(org.id, m) },
-                                            onTransferOwnership = { newOwner -> creatorViewModel.transferOwnership(org, newOwner) }
+                                            onTransferOwnership = { newOwner -> creatorViewModel.transferOwnership(org, newOwner) },
+                                            onSaveScopedCustomRole = if (teamMgmtViewModel != null) {
+                                                { name, desc, iconName, colorHex, scopeType, scopedTeams, scopedTourns, dept, perms ->
+                                                    teamMgmtViewModel.saveScopedCustomRole(org, name, desc, iconName, colorHex, scopeType, scopedTeams, scopedTourns, dept, perms)
+                                                }
+                                            } else null,
+                                            onDeleteCustomRole = teamMgmtViewModel?.let { tmvm -> tmvm::deleteCustomRole }
                                         )
                                     } else {
                                         currentRoute = "creator_dashboard"
@@ -1361,6 +1653,9 @@ private fun SgFootballMainShell(
                                         aiStudioViewModel = aiStudioViewModel,
                                         predictionsViewModel = predictionsViewModel,
                                         onboardingViewModel = onboardingViewModel,
+                                        communityViewModel = communityViewModel,
+                                        publisherViewModel = publisherViewModel,
+                                        teamMgmtViewModel = teamMgmtViewModel,
                                         globalTeams = globalTeams,
                                         globalPlayers = globalPlayers,
                                         onExitAdmin = { currentRoute = "home" },
@@ -1410,7 +1705,15 @@ private fun SgFootballMainShell(
                                             onRemovePlayerFromSquad = { link -> profileViewModel.removePlayerFromTeam(link) },
                                             onTransferPlayer = { p, dest, shirt, season, type, fee, notes ->
                                                 profileViewModel.transferPlayer(p, team.id, team.name, dest, shirt, season, type, fee, notes)
-                                            }
+                                            },
+                                            teamNews = tmNews.filter { it.teamId == team.id },
+                                            onManageTeam = if (teamMgmtViewModel != null) {
+                                                {
+                                                    val isPlatAdmin = authorizedAdmin != null
+                                                    teamMgmtViewModel.openTeamDashboard(team, isPlatAdmin)
+                                                    pushProfileRoute("team_management")
+                                                }
+                                            } else null
                                         )
                                     } else {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1420,6 +1723,85 @@ private fun SgFootballMainShell(
                                                 TextButton(onClick = { popProfileRoute("home") }) { Text("Back") }
                                             }
                                         }
+                                    }
+                                }
+                                "team_management" -> {
+                                    val team = profileActiveTeam
+                                    val tmvm = teamMgmtViewModel
+                                    if (team != null && tmvm != null) {
+                                        val isPlatAdmin = authorizedAdmin != null
+                                        val pubList = (publicTournamentsState as? UiState.Success)?.data ?: emptyList()
+                                        val myList = (myTournamentsState as? UiState.Success)?.data ?: emptyList()
+                                        val allTourns = (myList + pubList).distinctBy { it.id }
+                                        val manageableTeams = globalTeams.filter { gt ->
+                                            isPlatAdmin || gt.ownerId == viewModel.currentUserId ||
+                                                gt.managerUid == viewModel.currentUserId ||
+                                                viewModel.currentUserId in gt.managerUids ||
+                                                tmMyMemberships.any { it.teamId == gt.id }
+                                        }
+                                        val teamPlayers = globalPlayers.filter {
+                                            it.currentTeamId == team.id || it.teamId == team.id
+                                        }
+                                        val teamMatches = originalMatches.filter {
+                                            it.homeTeam.id == team.id || it.awayTeam.id == team.id ||
+                                                it.homeTeam.name.equals(team.name, ignoreCase = true) ||
+                                                it.awayTeam.name.equals(team.name, ignoreCase = true)
+                                        }
+                                        com.example.ui.screens.team.TeamManagementDashboardScreen(
+                                            team = team,
+                                            manageableTeams = manageableTeams.ifEmpty { listOf(team) },
+                                            myOrganizations = myOrganizations,
+                                            currentUserId = viewModel.currentUserId,
+                                            effectivePermissions = tmvm.effectiveTeamPermissions(team, isPlatAdmin),
+                                            members = tmMembers,
+                                            invitations = tmInvitations,
+                                            securityCodes = tmSecurityCodes,
+                                            registrationRequests = tmRequests,
+                                            teamNews = tmNews,
+                                            teamPlayers = teamPlayers,
+                                            teamMatches = teamMatches,
+                                            teamTournaments = allTourns,
+                                            mediaItems = profileTeamMedia,
+                                            activityLogs = tmActivityLogs,
+                                            userSearchResults = tmUserResults,
+                                            lastGeneratedCode = tmGeneratedCode,
+                                            onBack = { popProfileRoute("team_detail") },
+                                            onSwitchTeam = { next ->
+                                                profileViewModel.selectTeam(next.id)
+                                                tmvm.openTeamDashboard(next, isPlatAdmin)
+                                            },
+                                            onEditTeamInfo = { pushProfileRoute("edit_team") },
+                                            onOpenTeamPublicPage = { popProfileRoute("team_detail") },
+                                            onOpenPlayer = { pid -> openPlayerProfile(pid, "") },
+                                            onOpenMatch = { mid -> selectedMatchId = mid; pushProfileRoute("match_detail") },
+                                            onOpenTournament = { tid -> viewModel.selectTournament(tid); pushProfileRoute("tournament_detail") },
+                                            onSearchUsers = tmvm::searchUsers,
+                                            onSendInvite = { email, uidTarget, uname, type, role, perms, days ->
+                                                tmvm.sendTeamInvite(team, email, uidTarget, uname, type, role, perms, days)
+                                            },
+                                            onRevokeInvite = tmvm::revokeInvite,
+                                            onUpdateMemberRole = tmvm::updateMemberRole,
+                                            onRevokeMember = tmvm::revokeMember,
+                                            onGenerateCode = { label, maxUses, days ->
+                                                tmvm.generateSecurityCode(team, label, maxUses, days)
+                                            },
+                                            onRevokeCode = tmvm::revokeSecurityCode,
+                                            onDismissGeneratedCode = tmvm::dismissGeneratedCode,
+                                            onDecideRegistration = tmvm::decideRegistration,
+                                            onSaveNews = { title, sum, body, cat, cover, status ->
+                                                tmvm.saveTeamNews(team, title, sum, body, cat, cover, status)
+                                            },
+                                            onSetNewsStatus = tmvm::setTeamNewsStatus,
+                                            onDeleteNews = tmvm::deleteTeamNews,
+                                            onSaveGovernanceSettings = { policy, reqNews, orgId ->
+                                                tmvm.updateGovernanceSettings(team, policy, reqNews, orgId)
+                                            },
+                                            onTransferOwnership = { newUid, name, email, reason ->
+                                                tmvm.transferOwnership(team, newUid, name, email, reason)
+                                            }
+                                        )
+                                    } else {
+                                        popProfileRoute("home")
                                     }
                                 }
                                 "edit_team" -> {

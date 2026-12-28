@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>SG Football</title>
-  <meta name="description" content="SG Football — Live scores, tournaments, predictions and personalized football feed for iPhone Safari." />
+  <meta name="description" content="SG Football — Complete Live Match Center, Tournaments, Predictions, Onboarding & Super Admin Control Center for iPhone Safari." />
 
   <!-- PWA & iPhone Safari Add to Home Screen -->
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- Animated Splash Screen -->
+  <!-- Premium Animated Splash Screen -->
   <div id="splash-screen" class="splash" role="status" aria-label="Loading SG Football">
     <div class="splash-bg"></div>
     <div class="splash-floodlight left"></div>
@@ -47,21 +47,24 @@
 
   <!-- Main App Shell -->
   <div id="app" class="app-shell">
-    <!-- Top Brand Header -->
+    <!-- Sticky Glass Brand Header -->
     <header class="app-header">
       <div class="brand-left">
+        <button type="button" class="icon-btn ghost" id="btn-open-drawer" aria-label="Menu">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
         <img src="./assets/sg_football_logo.png" alt="SG Football" class="header-logo" />
-        <div>
+        <div class="brand-text">
           <h1 class="brand-title">SG FOOTBALL</h1>
           <span class="brand-sub" id="connection-badge">iPhone Web App</span>
         </div>
       </div>
       <div class="header-actions">
-        <button type="button" class="icon-btn" id="btn-install-guide" aria-label="Install on iPhone">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 3v12m0-12L8 7m4-4l4 4" />
-            <path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
-          </svg>
+        <button type="button" class="icon-btn" id="btn-header-search" aria-label="Search">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        </button>
+        <button type="button" class="icon-btn hidden" id="btn-header-admin" aria-label="Super Admin Control Center" title="Control Center">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#00A8FF" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3z"/><path d="M9.5 12.2l1.8 1.8 3.5-3.8" stroke-linecap="round"/></svg>
         </button>
         <button type="button" class="icon-btn" id="btn-header-profile" aria-label="Profile">
           <span class="avatar-dot" id="header-avatar">SG</span>
@@ -69,11 +72,12 @@
       </div>
     </header>
 
-    <!-- iOS Safari Install Banner -->
+    <!-- iOS Safari Add to Home Screen Banner -->
     <div id="ios-install-banner" class="install-banner hidden">
+      <div class="install-banner-icon">📲</div>
       <div class="install-banner-text">
-        <strong>Add SG Football to your iPhone</strong>
-        <span>Tap <b>Share</b> then <b>Add to Home Screen</b> for full-screen app mode.</span>
+        <strong>Install SG Football on iPhone</strong>
+        <span>Tap <b>Share</b> then <b>Add to Home Screen</b> for full-screen mode.</span>
       </div>
       <button type="button" class="btn-small-primary" id="btn-banner-how">How</button>
       <button type="button" class="icon-btn-sm" id="btn-banner-dismiss" aria-label="Dismiss">&times;</button>
@@ -85,26 +89,31 @@
     <!-- Bottom Tab Bar (iOS Safe-Area Aware) -->
     <nav class="bottom-nav" aria-label="Primary navigation">
       <button type="button" class="nav-tab active" data-tab="home">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 3 10.5V21h6v-6h6v6h6V10.5L12 3z"/></svg>
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 3 10.5V21h6v-6h6v6h6V10.5L12 3z"/></svg>
         <span>Home</span>
       </button>
       <button type="button" class="nav-tab" data-tab="matches">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v4m0 10v4M3 12h4m10 0h4"/></svg>
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v4m0 10v4M3 12h4m10 0h4"/></svg>
         <span>Matches</span>
       </button>
       <button type="button" class="nav-tab" data-tab="tournaments">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 4h12v5a6 6 0 0 1-12 0V4z"/><path d="M6 6H3v2a3 3 0 0 0 3 3m12-5h3v2a3 3 0 0 1-3 3M12 15v5m-4 0h8"/></svg>
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 4h12v5a6 6 0 0 1-12 0V4z"/><path d="M6 6H3v2a3 3 0 0 0 3 3m12-5h3v2a3 3 0 0 1-3 3M12 15v5m-4 0h8"/></svg>
         <span>Cups</span>
       </button>
       <button type="button" class="nav-tab" data-tab="predictions">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
         <span>Predict</span>
       </button>
       <button type="button" class="nav-tab" data-tab="profile">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
         <span>Profile</span>
       </button>
     </nav>
+  </div>
+
+  <!-- Side Navigation Drawer -->
+  <div id="drawer-modal" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
+    <aside class="drawer-panel" id="drawer-content"></aside>
   </div>
 
   <!-- Onboarding 4-Step Wizard Modal -->
@@ -112,9 +121,19 @@
     <div class="modal-sheet full-sheet" id="onboarding-content"></div>
   </div>
 
-  <!-- Match Center Detail Modal -->
+  <!-- Match Center Full-Screen Modal -->
   <div id="match-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Match Center">
     <div class="modal-sheet full-sheet" id="match-modal-content"></div>
+  </div>
+
+  <!-- Super Admin Control Center Full-Screen Modal -->
+  <div id="admin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="SG Super Admin Control Center">
+    <div class="modal-sheet full-sheet admin-shell" id="admin-modal-content"></div>
+  </div>
+
+  <!-- Reusable Action / Editor Modal -->
+  <div id="action-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Editor">
+    <div class="modal-sheet" id="action-modal-content"></div>
   </div>
 
   <!-- Install on iPhone Guide Modal -->
@@ -125,40 +144,16 @@
         <button type="button" class="icon-btn" id="btn-close-install" aria-label="Close">&times;</button>
       </div>
       <div class="install-steps">
-        <div class="install-step">
-          <span class="step-num">1</span>
-          <div>
-            <strong>Open in Safari</strong>
-            <p>Make sure this web link is open in Apple Safari on your iPhone.</p>
-          </div>
-        </div>
-        <div class="install-step">
-          <span class="step-num">2</span>
-          <div>
-            <strong>Tap the Share button</strong>
-            <p>Tap the square icon with an upward arrow in Safari's bottom toolbar.</p>
-          </div>
-        </div>
-        <div class="install-step">
-          <span class="step-num">3</span>
-          <div>
-            <strong>Tap "Add to Home Screen"</strong>
-            <p>Scroll the Share menu, select <b>Add to Home Screen</b>, then tap <b>Add</b>.</p>
-          </div>
-        </div>
-        <div class="install-step">
-          <span class="step-num">4</span>
-          <div>
-            <strong>Launch like a native app</strong>
-            <p>SG Football opens full-screen from your iPhone Home Screen with live scores and your saved favourites.</p>
-          </div>
-        </div>
+        <div class="install-step"><span class="step-num">1</span><div><strong>Open in Apple Safari</strong><p>Open your SG Football link in Safari on your iPhone.</p></div></div>
+        <div class="install-step"><span class="step-num">2</span><div><strong>Tap Share</strong><p>Tap the square icon with an upward arrow in Safari's toolbar.</p></div></div>
+        <div class="install-step"><span class="step-num">3</span><div><strong>Tap "Add to Home Screen"</strong><p>Select <b>Add to Home Screen</b>, then tap <b>Add</b>.</p></div></div>
+        <div class="install-step"><span class="step-num">4</span><div><strong>Full-screen native feel</strong><p>Launch SG Football straight from your Home Screen with synced live scores, onboarding &amp; full Admin Panel.</p></div></div>
       </div>
       <button type="button" class="btn-primary full-width" id="btn-got-it-install">Got It</button>
     </div>
   </div>
 
-  <!-- Auth & Firebase Setup Modal -->
+  <!-- Auth Modal -->
   <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Sign in">
     <div class="modal-sheet" id="auth-modal-content"></div>
   </div>
@@ -166,7 +161,7 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <!-- Optional user-provided Firebase config (copy firebase-config.example.js -> firebase-config.js) -->
+  <!-- Shared Firebase Web Config -->
   <script src="./firebase-config.js" onerror="window.SG_CONFIG_MISSING = true;"></script>
   <script type="module" src="./app.js"></script>
 </body>

@@ -23,11 +23,17 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Api
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.BroadcastOnHome
+import androidx.compose.material.icons.filled.BroadcastOnHome
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.HowToVote
+import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Leaderboard
@@ -77,6 +83,7 @@ import com.example.ui.theme.SgTextSecondary
 fun AdminNavSection.icon(): ImageVector = when (this) {
     AdminNavSection.DASHBOARD -> Icons.Default.Dashboard
     AdminNavSection.LIVE_CONTROL -> Icons.Default.LiveTv
+    AdminNavSection.LIVE_PREVIEW -> Icons.Default.BroadcastOnHome
     AdminNavSection.MATCHES -> Icons.Default.SportsSoccer
     AdminNavSection.GOALS_EVENTS -> Icons.Default.SportsScore
     AdminNavSection.PENALTIES -> Icons.Default.Flag
@@ -96,9 +103,17 @@ fun AdminNavSection.icon(): ImageVector = when (this) {
     AdminNavSection.USERS_ROLES -> Icons.Default.AdminPanelSettings
     AdminNavSection.USERS -> Icons.Default.People
     AdminNavSection.ORGANIZATIONS -> Icons.Default.Public
+    AdminNavSection.TEAM_OWNERSHIP -> Icons.Default.AdminPanelSettings
+    AdminNavSection.REGISTRATION_REQUESTS -> Icons.Default.FactCheck
+    AdminNavSection.SECURITY_CODES -> Icons.Default.Tune
     AdminNavSection.TOURNAMENT_ADMINS -> Icons.Default.AdminPanelSettings
     AdminNavSection.MEDIA_CENTER -> Icons.Default.PermMedia
     AdminNavSection.NEWS_ARTICLES -> Icons.AutoMirrored.Filled.Article
+    AdminNavSection.PUBLISHER_DASHBOARD -> Icons.Default.EditNote
+    AdminNavSection.CONTENT_REVIEWS -> Icons.Default.FactCheck
+    AdminNavSection.POLLS_ADMIN -> Icons.Default.HowToVote
+    AdminNavSection.FANTASY_ADMIN -> Icons.Default.SportsSoccer
+    AdminNavSection.XP_ADMIN -> Icons.Default.MilitaryTech
     AdminNavSection.ADS_MANAGER -> Icons.Default.Campaign
     AdminNavSection.NOTIFICATIONS -> Icons.Default.NotificationsActive
     AdminNavSection.REPORTS -> Icons.Default.Report

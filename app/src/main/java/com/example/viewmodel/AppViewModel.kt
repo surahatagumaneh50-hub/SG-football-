@@ -1128,6 +1128,40 @@ class SgFootballViewModel(
         }
     }
 
+    fun updateTournamentLivePreview(
+        tournament: TournamentDoc,
+        livePreviewEnabled: Boolean,
+        liveStreamUrl: String,
+        livePreviewMessage: String,
+        shareSlug: String
+    ) {
+        if (!isAuthenticated) return
+        val cleanUrl = liveStreamUrl.trim()
+        if (cleanUrl.isNotEmpty() && !cleanUrl.startsWith("https://")) {
+            postMessage("Live stream URL must start with https://")
+            return
+        }
+        val cleanSlug = shareSlug.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "-").trim('-').take(64)
+        viewModelScope.launch {
+            val res = repository!!.updateTournament(
+                tournament.id,
+                tournament.ownerId,
+                tournament.memberUids,
+                mapOf(
+                    "livePreviewEnabled" to livePreviewEnabled,
+                    "liveStreamUrl" to cleanUrl.take(500),
+                    "livePreviewMessage" to livePreviewMessage.trim().take(300),
+                    "shareSlug" to cleanSlug
+                )
+            )
+            postMessage(if (res.isSuccess) {
+                if (livePreviewEnabled) "Live preview URL updated & LIVE!" else "Live preview paused"
+            } else {
+                res.exceptionOrNull()?.message ?: "Update failed"
+            })
+        }
+    }
+
     // --- Connected Global Registry Actions ---
     fun createGlobalTeamAndRegister(
         tournament: TournamentDoc,

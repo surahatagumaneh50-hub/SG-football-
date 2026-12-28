@@ -639,6 +639,26 @@ class SuperAdminViewModel(
         }
     }
 
+    fun updateTournamentLivePreview(
+        t: TournamentDoc,
+        livePreviewEnabled: Boolean,
+        liveStreamUrl: String,
+        livePreviewMessage: String,
+        shareSlug: String
+    ) {
+        val repo = adminRepo ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            val res = repo.updateTournamentLivePreview(t, livePreviewEnabled, liveStreamUrl, livePreviewMessage, shareSlug)
+            _busy.value = false
+            postMsg(if (res.isSuccess) {
+                if (livePreviewEnabled) "Live preview URL updated & LIVE!" else "Public live preview paused"
+            } else {
+                res.exceptionOrNull()?.message ?: "Failed to save live preview settings"
+            })
+        }
+    }
+
     fun deleteTournament(t: TournamentDoc) {
         val repo = adminRepo ?: return
         viewModelScope.launch {

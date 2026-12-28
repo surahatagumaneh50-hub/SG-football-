@@ -116,17 +116,29 @@ fun AdminTournamentsSection(
         }
         items(filtered, key = { it.id }) { t ->
             val selected = t.id == selectedTournamentId
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val isLiveUrl = t.visibility == "PUBLIC" && t.livePreviewEnabled
             AdminCard(borderColor = if (selected) SgPrimaryBlue else SgBorder) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(t.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgTextMain)
                         Text("${TournamentFormat.fromRaw(t.format).title} · ${t.country} · ${t.season}", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
                     }
-                    AdminStatusPill(t.status, when (t.status) { "ACTIVE", "PUBLISHED" -> SgSuccessGreen; "SUSPENDED" -> SgLiveRed; else -> SgWarningYellow })
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (isLiveUrl) {
+                            AdminStatusPill("LIVE URL", SgPrimaryBlue)
+                        }
+                        AdminStatusPill(t.status, when (t.status) { "ACTIVE", "PUBLISHED" -> SgSuccessGreen; "SUSPENDED" -> SgLiveRed; else -> SgWarningYellow })
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item { OutlinedButton(onClick = { onSelect(t.id) }) { Text(if (selected) "Active ✓" else "Select") } }
+                    item {
+                        OutlinedButton(onClick = { shareLivePreviewUrl(ctx, t, t.buildLivePreviewUrl()) }) {
+                            Text("Share URL")
+                        }
+                    }
                     items(listOf(TournamentStatus.PUBLISHED, TournamentStatus.ACTIVE, TournamentStatus.SUSPENDED, TournamentStatus.ARCHIVED)) { st ->
                         TextButton(onClick = { onUpdateStatus(t, st.name) }) { Text(st.label) }
                     }

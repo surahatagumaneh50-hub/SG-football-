@@ -94,7 +94,9 @@ fun OrganizationMembersScreen(
     onInvite: (email: String, role: String, permissions: List<String>, tournamentIds: List<String>) -> Unit,
     onCreateCustomRole: (name: String, desc: String, permissions: List<String>) -> Unit,
     onRemoveMember: (OrganizationMemberDoc) -> Unit,
-    onTransferOwnership: (newOwnerUid: String) -> Unit
+    onTransferOwnership: (newOwnerUid: String) -> Unit,
+    onSaveScopedCustomRole: ((name: String, desc: String, iconName: String, colorHex: String, scopeType: String, scopedTeamIds: List<String>, scopedTournamentIds: List<String>, scopedDept: String, permissions: List<String>) -> Unit)? = null,
+    onDeleteCustomRole: ((OrganizationCustomRoleDoc) -> Unit)? = null
 ) {
     BackHandler(onBack = onBack)
     val isOwner = currentUserId != null && org.ownerId == currentUserId
@@ -103,6 +105,10 @@ fun OrganizationMembersScreen(
     val selectedTourns = remember { mutableStateListOf<String>() }
     var roleName by remember { mutableStateOf("") }
     var roleDesc by remember { mutableStateOf("") }
+    var roleScope by remember { mutableStateOf("ENTIRE_ORG") }
+    var roleColor by remember { mutableStateOf("#00A8FF") }
+    var roleDept by remember { mutableStateOf("") }
+    val roleScopedTourns = remember { mutableStateListOf<String>() }
     val rolePerms = remember { mutableStateListOf("MANAGE_TEAMS", "MANAGE_PLAYERS") }
     var confirmTransferTo by remember { mutableStateOf<OrganizationMemberDoc?>(null) }
 
@@ -219,31 +225,99 @@ fun OrganizationMembersScreen(
             if (isOwner) {
                 item {
                     AdminCard {
-                        Text("Create Custom Role", style = MaterialTheme.typography.titleMedium, color = SgPrimaryBlue)
+                        Text("Create Scoped Custom Role", style = MaterialTheme.typography.titleMedium, color = SgPrimaryBlue)
                         Spacer(Modifier.height(6.dp))
                         OutlinedTextField(value = roleName, onValueChange = { roleName = it }, label = { Text("Role Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = roleDesc, onValueChange = { roleDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        TournamentPermission.entries.chunked(2).forEach { pair ->
-                            Row(Modifier.fillMaxWidth()) {
-                                pair.forEach { p ->
-                                    val c = p.name in rolePerms
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Checkbox(checked = c, onCheckedChange = { if (it) rolePerms.add(p.name) else rolePerms.remove(p.name) })
-                                        Text(p.label, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                                    }
+                        Spacer(Modifier.height(6.dp))
+                        Text("Access Scope", style = MaterialTheme.typography.labelMedium, color = SgTextSecondary)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            com.example.data.model.OrgRoleScopeType.entries.forEach { sc ->
+                                FilterChip(
+                                    selected = roleScope == sc.name,
+                                    onClick = { roleScope = sc.name },
+                                    label = { Text(sc.label) },
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SgPrimaryBlue, selectedLabelColor = Color(0xFF001423))
+                                )
+                            }
+                        }
+                        if (roleScope == "SELECTED_TOURNAMENTS" && orgTournaments.isNotEmpty()) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                orgTournaments.forEach { t ->
+                                    val picked = t.id in roleScopedTourns
+                                    FilterChip(
+                                        selected = picked,
+                                        onClick = { if (picked) roleScopedTourns.remove(t.id) else roleScopedTourns.add(t.id) },
+                                        label = { Text(t.shortCode.ifBlank { t.name.take(12) }) }
+                                    )
                                 }
                             }
                         }
+                        if (roleScope == "SELECTED_DEPARTMENTS") {
+                            OutlinedTextField(value = roleDept, onValueChange = { roleDept = it }, label = { Text("Department Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("Role Accent Colour", style = MaterialTheme.typography.labelMedium, color = SgTextSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("#00A8FF" to "Blue", "#00D26A" to "Green", "#FFC928" to "Amber", "#FF1493" to "Pink").forEach { (hex, lbl) ->
+                                FilterChip(
+                                    selected = roleColor == hex,
+                                    onClick = { roleColor = hex },
+                                    label = { Text(lbl) }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        com.example.data.model.OrgPermissionCategories.ALL_BY_CATEGORY.forEach { (cat, permsList) ->
+                            Text(cat, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = SgSecondaryBlue, modifier = Modifier.padding(top = 6.dp))
+                            permsList.chunked(2).forEach { pair ->
+                                Row(Modifier.fillMaxWidth()) {
+                                    pair.forEach { p ->
+                                        val c = p in rolePerms
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Checkbox(checked = c, onCheckedChange = { if (it) rolePerms.add(p) else rolePerms.remove(p) })
+                                            Text(com.example.data.model.OrgPermissionCategories.prettyLabel(p), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                        }
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Button(onClick = {
-                            if (roleName.length >= 2) {
-                                onCreateCustomRole(roleName, roleDesc, rolePerms.toList())
-                                roleName = ""; roleDesc = ""
+                            if (roleName.trim().length >= 2) {
+                                if (onSaveScopedCustomRole != null) {
+                                    onSaveScopedCustomRole(
+                                        roleName.trim(),
+                                        roleDesc.trim(),
+                                        "Shield",
+                                        roleColor,
+                                        roleScope,
+                                        emptyList(),
+                                        roleScopedTourns.toList(),
+                                        roleDept.trim(),
+                                        rolePerms.toList()
+                                    )
+                                } else {
+                                    onCreateCustomRole(roleName.trim(), roleDesc.trim(), rolePerms.toList())
+                                }
+                                roleName = ""; roleDesc = ""; roleDept = ""; roleScopedTourns.clear()
                             }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save Custom Role") }
                         if (customRoles.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(10.dp))
                             customRoles.forEach { cr ->
-                                Text("• ${cr.name}: ${cr.permissions.size} permissions", style = MaterialTheme.typography.bodySmall, color = SgSecondaryBlue)
+                                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${cr.name} (${com.example.data.model.OrgRoleScopeType.fromRaw(cr.scopeType).label})", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold), color = SgSecondaryBlue)
+                                        Text("${cr.permissions.size} permissions", style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
+                                    }
+                                    if (onDeleteCustomRole != null) {
+                                        IconButton(onClick = { onDeleteCustomRole(cr) }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete custom role", tint = SgLiveRed)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

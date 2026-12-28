@@ -111,25 +111,48 @@ fun TournamentDetailScreen(
     }
 
     if (showQrDialog) {
+        val liveUrl = tournament.buildLivePreviewUrl()
+        val liveCount = matches.count { it.status == MatchStatus.LIVE.name }
         AlertDialog(
             onDismissRequest = { showQrDialog = false },
-            title = { Text("Share ${tournament.name}") },
+            title = { Text("Live Watch & Share") },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    // Deterministic visual tournament QR code matrix derived from tournament ID
-                    DeterministicQrGraphic(seed = tournament.id.ifBlank { tournament.name })
+                    // Deterministic visual tournament QR code matrix derived from live watch URL
+                    DeterministicQrGraphic(seed = liveUrl)
                     Spacer(Modifier.height(10.dp))
-                    Text("Code: ${tournament.shortCode.ifBlank { tournament.id.take(8).uppercase() }}", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
-                    Text("sgfootball://tournament/${tournament.id}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        if (tournament.livePreviewEnabled && tournament.visibility == "PUBLIC")
+                            "PUBLIC LIVE URL ($liveCount live now)"
+                        else
+                            "Preview link (visibility: ${tournament.visibility})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (tournament.livePreviewEnabled && tournament.visibility == "PUBLIC") SgSuccessGreen else SgWarningYellow
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Code: ${tournament.shortCode.ifBlank { tournament.id.take(8).uppercase() }}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = SgPrimaryBlue
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(liveUrl, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { com.example.ui.screens.admin.copyLivePreviewUrl(context, liveUrl) },
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Copy URL", maxLines = 1) }
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { com.example.ui.screens.admin.openLivePreviewInBrowser(context, liveUrl) },
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Watch Live", maxLines = 1) }
+                    }
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "Follow ${tournament.name} on SG Football!\nFormat: ${tournament.format}\nCode: ${tournament.shortCode}\nLink: https://sgfootball.app/t/${tournament.id}")
-                    }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share Tournament"))
+                    com.example.ui.screens.admin.shareLivePreviewUrl(context, tournament, liveUrl)
                     showQrDialog = false
                 }) { Text("Share Link") }
             },
@@ -520,7 +543,7 @@ private fun InfoLine(label: String, value: String) {
 }
 
 @Composable
-private fun DeterministicQrGraphic(seed: String) {
+fun DeterministicQrGraphic(seed: String) {
     val grid = 15
     Canvas(
         modifier = Modifier

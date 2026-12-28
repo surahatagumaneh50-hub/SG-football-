@@ -95,6 +95,9 @@ data class GlobalTeamDoc(
     val secondaryColorHex: String = "#FFFFFF",
     val countryId: String = "",
     val teamType: String = "CLUB",
+    val organizationId: String = "",
+    val registrationPolicy: String = "APPROVAL_REQUIRED",
+    val requireNewsApproval: Boolean = true,
     val createdBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

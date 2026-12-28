@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.HowToVote
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -200,6 +201,8 @@ fun SgQuickNavStrip(
     val items = listOf(
         QuickNavChip("home", strings.navHome, Icons.Default.Home),
         QuickNavChip("matches", strings.navMatches, Icons.Default.SportsSoccer),
+        QuickNavChip("polls", "Polls", Icons.Default.HowToVote),
+        QuickNavChip("fantasy", "Fantasy", Icons.Default.EmojiEvents),
         QuickNavChip("tournaments", strings.navTournaments, Icons.Default.EmojiEvents),
         QuickNavChip("live_tv", strings.navLiveTv, Icons.Default.LiveTv),
         QuickNavChip("news", strings.navNews, Icons.Default.Newspaper),
@@ -378,6 +381,8 @@ fun SgSideNavRail(
     val items = listOf(
         BottomNavItem("home", strings.navHome, Icons.Filled.Home, Icons.Outlined.Home),
         BottomNavItem("matches", strings.navMatches, Icons.Filled.SportsSoccer, Icons.Filled.SportsSoccer),
+        BottomNavItem("polls", "Polls", Icons.Filled.HowToVote, Icons.Filled.HowToVote),
+        BottomNavItem("fantasy", "Fantasy", Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents),
         BottomNavItem("tournaments", strings.navTournaments, Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents),
         BottomNavItem("predictions", "Predict", Icons.Filled.OnlinePrediction, Icons.Outlined.OnlinePrediction),
         BottomNavItem("live_tv", strings.navLiveTv, Icons.Filled.LiveTv, Icons.Outlined.LiveTv),

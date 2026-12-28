@@ -1,8 +1,15 @@
-const CACHE_NAME = "sg-football-pwa-v1";
+const CACHE_NAME = "sg-football-pwa-v6";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
+  "./core.js",
+  "./onboarding.js",
+  "./community-views.js",
+  "./live-preview.js",
+  "./org-team-mgmt.js",
+  "./views-public.js",
+  "./admin-panel.js",
   "./app.js",
   "./manifest.webmanifest",
   "./icons/apple-touch-icon.png",

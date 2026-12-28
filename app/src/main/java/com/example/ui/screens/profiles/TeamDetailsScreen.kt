@@ -147,11 +147,13 @@ fun TeamDetailsScreen(
     onAddExistingPlayer: (player: GlobalPlayerDoc, shirtNumber: Int, position: String) -> Unit,
     onUpdateSquadMember: (link: TeamPlayerLinkDoc, shirtNumber: Int, position: String, isCaptain: Boolean, isViceCaptain: Boolean) -> Unit,
     onRemovePlayerFromSquad: (link: TeamPlayerLinkDoc) -> Unit,
-    onTransferPlayer: (player: GlobalPlayerDoc, toTeam: GlobalTeamDoc, newShirtNumber: Int, season: String, transferType: String, feeLabel: String, notes: String) -> Unit
+    onTransferPlayer: (player: GlobalPlayerDoc, toTeam: GlobalTeamDoc, newShirtNumber: Int, season: String, transferType: String, feeLabel: String, notes: String) -> Unit,
+    teamNews: List<com.example.data.model.TeamNewsDoc> = emptyList(),
+    onManageTeam: (() -> Unit)? = null
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
-    val tabs = listOf("Overview", "Squad", "Matches", "Statistics", "Tournaments", "Media")
+    val tabs = listOf("Overview", "Squad", "Matches", "Statistics", "Tournaments", "Media", "News")
     var selectedTab by remember { mutableIntStateOf(0) }
     var showRegisterDialog by remember { mutableStateOf(false) }
     var showAddExistingDialog by remember { mutableStateOf(false) }
@@ -386,6 +388,20 @@ fun TeamDetailsScreen(
                         }
                     }
                 }
+                if (canEdit && onManageTeam != null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onManageTeam,
+                        border = BorderStroke(1.dp, SgSecondaryBlue),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_team_management_btn")
+                    ) {
+                        Text("OPEN TEAM MANAGEMENT DASHBOARD", color = SgSecondaryBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
             }
             Spacer(Modifier.height(14.dp))
         }
@@ -453,6 +469,32 @@ fun TeamDetailsScreen(
                             onAddMedia = onAddMedia,
                             onDeleteMedia = onDeleteMedia
                         )
+                        6 -> {
+                            val pubNews = teamNews.filter { it.status == "PUBLISHED" }
+                            if (pubNews.isEmpty()) {
+                                EmptyStateView(
+                                    icon = Icons.Default.SportsSoccer,
+                                    title = "No team news yet",
+                                    subtitle = "Official announcements and match previews appear here."
+                                )
+                            } else {
+                                pubNews.forEach { n ->
+                                    Surface(
+                                        color = SgCard,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, SgBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(n.category.replace('_', ' '), style = MaterialTheme.typography.labelSmall, color = SgPrimaryBlue, fontWeight = FontWeight.Bold)
+                                            Text(n.title, style = MaterialTheme.typography.titleSmall, color = SgTextMain, fontWeight = FontWeight.Bold)
+                                            if (n.summary.isNotBlank()) Text(n.summary, style = MaterialTheme.typography.bodySmall, color = SgSecondaryBlue)
+                                            Text(n.body, style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -66,10 +66,6 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FinishOnboardingBanner
 import com.example.ui.components.LeagueLogoTile
 import com.example.ui.components.LiveMatchHeroCard
-import com.example.ui.components.PersonalizedMyCountriesSection
-import com.example.ui.components.PersonalizedMyPlayersSection
-import com.example.ui.components.PersonalizedMyTeamsSection
-import com.example.ui.components.PersonalizedQuickAccessSection
 import com.example.ui.components.PublishedAiFeaturesSlot
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.SgAdSlotBanner
@@ -228,45 +224,6 @@ fun HomeScreen(
             }
         }
         if (hasAnyPersonalization) {
-            item {
-                PersonalizedQuickAccessSection(
-                    favTeams = favTeams,
-                    favPlayers = favPlayers,
-                    onOpenTeam = onOpenTeam,
-                    onOpenPlayer = onOpenPlayer,
-                    onEditPreferences = { onEditPreferences(0) }
-                )
-            }
-            if (favCountries.isNotEmpty()) {
-                item {
-                    PersonalizedMyCountriesSection(
-                        countries = favCountries,
-                        competitions = competitions,
-                        matches = matches,
-                        onOpenLeague = onOpenLeague,
-                        onOpenMatch = onOpenMatch,
-                        onEditCountries = { onEditPreferences(0) }
-                    )
-                }
-            }
-            item {
-                PersonalizedMyTeamsSection(
-                    favTeams = favTeams,
-                    matches = matches,
-                    news = news,
-                    onOpenTeam = onOpenTeam,
-                    onOpenMatch = onOpenMatch,
-                    onOpenNews = { onNavigate("news") },
-                    onEditTeams = { onEditPreferences(1) }
-                )
-            }
-            item {
-                PersonalizedMyPlayersSection(
-                    favPlayers = favPlayers,
-                    onOpenPlayer = onOpenPlayer,
-                    onEditPlayers = { onEditPreferences(2) }
-                )
-            }
             item {
                 YourFootballFeedSection(
                     prefs = userPreferences,

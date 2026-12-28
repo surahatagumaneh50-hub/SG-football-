@@ -80,9 +80,22 @@ data class TournamentDoc(
     val doubleRoundRobin: Boolean = true,
     val rulesText: String = "",
     val sponsorName: String = "",
+    val livePreviewEnabled: Boolean = true,
+    val liveStreamUrl: String = "",
+    val livePreviewMessage: String = "",
+    val shareSlug: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun buildLivePreviewUrl(): String {
+        val base = SG_WEB_PREVIEW_BASE_URL.trimEnd('/')
+        val cleanId = id.trim()
+        val slugPart = shareSlug.trim().takeIf { it.isNotEmpty() }?.let { "&slug=$it" }.orEmpty()
+        return "$base/?tournament=$cleanId&live=1$slugPart"
+    }
+}
+
+const val SG_WEB_PREVIEW_BASE_URL = "https://ais-pre-aiuaqxx344vmp54bdf2fut-1000267654414.europe-west2.run.app"
 
 @Keep
 @IgnoreExtraProperties

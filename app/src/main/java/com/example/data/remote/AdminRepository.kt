@@ -405,6 +405,46 @@ class AdminRepository(
         }
     }
 
+    suspend fun updateTournamentLivePreview(
+        tournament: TournamentDoc,
+        livePreviewEnabled: Boolean,
+        liveStreamUrl: String,
+        livePreviewMessage: String,
+        shareSlug: String
+    ): Result<Unit> {
+        val path = "tournaments/${tournament.id}"
+        return try {
+            requireUid()
+            val cleanUrl = liveStreamUrl.trim()
+            if (cleanUrl.isNotEmpty() && !cleanUrl.startsWith("https://")) {
+                return Result.failure(IllegalArgumentException("Live stream URL must start with https://"))
+            }
+            val cleanSlug = shareSlug.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "-").trim('-').take(64)
+            val payload = mapOf(
+                "livePreviewEnabled" to livePreviewEnabled,
+                "liveStreamUrl" to cleanUrl.take(500),
+                "livePreviewMessage" to livePreviewMessage.trim().take(300),
+                "shareSlug" to cleanSlug,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("tournaments").document(tournament.id).update(payload).await()
+            writeGlobalAudit(
+                "TOURNAMENT_LIVE_PREVIEW",
+                "TOURNAMENT",
+                tournament.id,
+                if (tournament.livePreviewEnabled) "ENABLED" else "DISABLED",
+                if (livePreviewEnabled) "ENABLED ($cleanSlug)" else "DISABLED",
+                "Updated public live preview broadcast settings"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     private class InvalidMatchTransitionException(message: String) : IllegalStateException(message)
 
     /** Configures stoppage / added time (in minutes) while keeping the running match clock active. */

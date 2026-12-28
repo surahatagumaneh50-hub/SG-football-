@@ -33,6 +33,9 @@ object PlatformPermissions {
     const val MANAGE_MEDIA = "MANAGE_MEDIA"
     const val MANAGE_ADS = "MANAGE_ADS"
     const val MANAGE_PREDICTIONS = "MANAGE_PREDICTIONS"
+    const val MANAGE_POLLS = "MANAGE_POLLS"
+    const val MANAGE_FANTASY = "MANAGE_FANTASY"
+    const val MANAGE_XP = "MANAGE_XP"
     const val MODERATE_CONTENT = "MODERATE_CONTENT"
     const val REVIEW_REPORTS = "REVIEW_REPORTS"
     const val ISSUE_WARNINGS = "ISSUE_WARNINGS"
@@ -81,6 +84,19 @@ object PlatformPermissions {
         PermissionDef(MANAGE_MEDIA, "Approve & manage media uploads", "Content & Media"),
         PermissionDef(MANAGE_ADS, "Manage self-hosted banner & video ads", "Content & Media"),
         PermissionDef(MANAGE_PREDICTIONS, "Configure match predictions & scoring", "Competitions"),
+        PermissionDef(MANAGE_POLLS, "Create, schedule & manage daily football polls", "Community & Games"),
+        PermissionDef(MANAGE_FANTASY, "Manage fantasy competitions, gameweeks & scoring", "Community & Games"),
+        PermissionDef(MANAGE_XP, "Configure XP rewards, levels & achievements", "Community & Games"),
+        PermissionDef(PublisherPermissions.VIEW_DASHBOARD, "Open Publisher Dashboard", "Publisher"),
+        PermissionDef(PublisherPermissions.CREATE_NEWS, "Create news articles & drafts", "Publisher"),
+        PermissionDef(PublisherPermissions.EDIT_OWN_NEWS, "Edit own articles", "Publisher"),
+        PermissionDef(PublisherPermissions.DELETE_OWN_DRAFTS, "Delete own draft articles", "Publisher"),
+        PermissionDef(PublisherPermissions.UPLOAD_IMAGES, "Upload editorial images", "Publisher"),
+        PermissionDef(PublisherPermissions.UPLOAD_VIDEOS, "Upload editorial videos", "Publisher"),
+        PermissionDef(PublisherPermissions.SUBMIT_FOR_REVIEW, "Submit articles for approval", "Publisher"),
+        PermissionDef(PublisherPermissions.PUBLISH_DIRECT, "Publish articles directly without review", "Publisher"),
+        PermissionDef(PublisherPermissions.SCHEDULE_CONTENT, "Schedule future article publication", "Publisher"),
+        PermissionDef(PublisherPermissions.VIEW_OWN_ANALYTICS, "View own content analytics", "Publisher"),
         PermissionDef(MODERATE_CONTENT, "Moderate & remove prohibited content", "Moderation & Support"),
         PermissionDef(REVIEW_REPORTS, "Review user & account reports", "Moderation & Support"),
         PermissionDef(ISSUE_WARNINGS, "Issue user warnings", "Moderation & Support"),
@@ -152,6 +168,7 @@ object SystemPlatformRoles {
     const val LIVE_MATCH_ADMIN = "LIVE_MATCH_ADMIN"
     const val DATA_MANAGER = "DATA_MANAGER"
     const val MEDIA_ADMIN = "MEDIA_ADMIN"
+    const val PUBLISHER = "PUBLISHER"
     const val ANALYTICS_VIEWER = "ANALYTICS_VIEWER"
 
     val all: List<PlatformRoleDoc> = listOf(
@@ -306,6 +323,15 @@ object SystemPlatformRoles {
             isSystemRole = true,
             badgeColorHex = "#A7B0BE",
             readOnly = true
+        ),
+        PlatformRoleDoc(
+            id = PUBLISHER,
+            roleId = PUBLISHER,
+            roleName = "Publisher",
+            description = "Dedicated news, video, and image publishing role for authorized existing users. Does not grant Super Admin, user management, or platform settings access.",
+            permissions = PublisherPermissions.defaultPermissions,
+            isSystemRole = true,
+            badgeColorHex = "#FF1493"
         )
     )
 
@@ -318,6 +344,7 @@ object SystemPlatformRoles {
         CONTENT_MANAGER,
         MODERATOR,
         MEDIA_ADMIN,
+        PUBLISHER,
         SUPPORT_AGENT,
         ANALYTICS_VIEWER
     )
@@ -329,6 +356,7 @@ object SystemPlatformRoles {
         LIVE_MATCH_ADMIN -> PlatformAdminRole.MATCH_OPERATOR
         DATA_MANAGER -> PlatformAdminRole.STATISTICIAN
         CONTENT_MANAGER, MEDIA_ADMIN -> PlatformAdminRole.MEDIA_MANAGER
+        PUBLISHER -> PlatformAdminRole.PUBLISHER
         MODERATOR, SUPPORT_AGENT, ANALYTICS_VIEWER -> PlatformAdminRole.PLATFORM_ADMIN
         else -> PlatformAdminRole.fromRaw(roleId)
     }
@@ -383,8 +411,14 @@ object SystemPlatformRoles {
                     PlatformPermissions.MANAGE_ROLES in permissions ||
                     PlatformPermissions.SUSPEND_USERS in permissions ||
                     PlatformPermissions.VIEW_SUPPORT in permissions
-            AdminNavSection.ORGANIZATIONS ->
-                PlatformPermissions.MANAGE_ORGANIZATIONS in permissions
+            AdminNavSection.ORGANIZATIONS,
+            AdminNavSection.TEAM_OWNERSHIP,
+            AdminNavSection.REGISTRATION_REQUESTS ->
+                PlatformPermissions.MANAGE_ORGANIZATIONS in permissions ||
+                    PlatformPermissions.MANAGE_TEAMS in permissions
+            AdminNavSection.SECURITY_CODES ->
+                PlatformPermissions.MANAGE_SECURITY in permissions ||
+                    PlatformPermissions.MANAGE_ORGANIZATIONS in permissions
             AdminNavSection.TOURNAMENTS,
             AdminNavSection.FIXTURE_GENERATOR ->
                 PlatformPermissions.MANAGE_TOURNAMENTS in permissions ||
@@ -417,6 +451,7 @@ object SystemPlatformRoles {
                 PlatformPermissions.MANAGE_MATCHES in permissions ||
                     PlatformPermissions.MANAGE_OPERATORS in permissions
             AdminNavSection.LIVE_CONTROL,
+            AdminNavSection.LIVE_PREVIEW,
             AdminNavSection.MATCHES,
             AdminNavSection.GOALS_EVENTS,
             AdminNavSection.PENALTIES ->
@@ -437,6 +472,23 @@ object SystemPlatformRoles {
                 PlatformPermissions.MANAGE_CONTENT in permissions ||
                     PlatformPermissions.MANAGE_NEWS in permissions ||
                     PlatformPermissions.MANAGE_BANNERS in permissions
+            AdminNavSection.PUBLISHER_DASHBOARD ->
+                PublisherPermissions.VIEW_DASHBOARD in permissions ||
+                    PublisherPermissions.CREATE_NEWS in permissions ||
+                    PlatformPermissions.MANAGE_NEWS in permissions ||
+                    PlatformPermissions.MANAGE_CONTENT in permissions
+            AdminNavSection.CONTENT_REVIEWS ->
+                PlatformPermissions.MANAGE_NEWS in permissions ||
+                    PlatformPermissions.MANAGE_CONTENT in permissions
+            AdminNavSection.POLLS_ADMIN ->
+                PlatformPermissions.MANAGE_POLLS in permissions ||
+                    PlatformPermissions.MANAGE_CONTENT in permissions ||
+                    PublisherPermissions.CREATE_NEWS in permissions
+            AdminNavSection.FANTASY_ADMIN ->
+                PlatformPermissions.MANAGE_FANTASY in permissions ||
+                    PlatformPermissions.MANAGE_TOURNAMENTS in permissions
+            AdminNavSection.XP_ADMIN ->
+                PlatformPermissions.MANAGE_XP in permissions
             AdminNavSection.ADS_MANAGER ->
                 PlatformPermissions.MANAGE_ADS in permissions ||
                     PlatformPermissions.MANAGE_CONTENT in permissions ||

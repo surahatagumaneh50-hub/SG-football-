@@ -149,13 +149,19 @@ fun TournamentAdminScreen(
     onRevokeAdmin: (uid: String) -> Unit,
     onUpdateRequirePlayerApproval: (Boolean) -> Unit,
     onUpdateStatus: (String) -> Unit,
+    onUpdateLivePreview: (enabled: Boolean, streamUrl: String, message: String, slug: String) -> Unit = { _, _, _, _ -> },
     onDeleteTournament: () -> Unit,
     onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
-    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> }
+    onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> },
+    onRequestGlobalTeamRegistration: ((GlobalTeamDoc, message: String, code: String) -> Unit)? = null
 ) {
     BackHandler(onBack = onBack)
-    val tabs = listOf("Teams", "Players", "Fixtures", "Roles", "News/Media", "Audit", "Settings")
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val tabs = listOf("Live & Share", "Fixtures", "Teams", "Players", "Roles", "News/Media", "Audit", "Settings")
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showLiveViewerPreview by remember { mutableStateOf(false) }
+    var showLiveQr by remember { mutableStateOf(false) }
+    var showRequestGlobalTeamDialog by remember { mutableStateOf(false) }
     var teamMode by remember { mutableStateOf("EXISTING") }
     var playerMode by remember { mutableStateOf("EXISTING") }
     var editingMatch by remember { mutableStateOf<TournamentMatchDoc?>(null) }
@@ -163,6 +169,47 @@ fun TournamentAdminScreen(
     var editingSquadPlayer by remember { mutableStateOf<TournamentPlayerDoc?>(null) }
     var teamToRemove by remember { mutableStateOf<Pair<TournamentTeamDoc, Int>?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+
+    if (showRequestGlobalTeamDialog && onRequestGlobalTeamRegistration != null) {
+        com.example.ui.screens.team.RequestTeamRegistrationDialog(
+            tournament = tournament,
+            globalTeams = globalTeams,
+            alreadyRegisteredTeamIds = teams.map { it.globalTeamId.ifBlank { it.id } }.toSet(),
+            onDismiss = { showRequestGlobalTeamDialog = false },
+            onSubmitRequest = { team, msg, code -> onRequestGlobalTeamRegistration(team, msg, code) },
+            onRequestNewTeamFallback = { teamMode = "NEW" }
+        )
+    }
+
+    if (showLiveViewerPreview) {
+        com.example.ui.screens.admin.TournamentViewerPreviewDialog(
+            tournament = tournament,
+            teams = teams,
+            matches = matches,
+            onDismiss = { showLiveViewerPreview = false },
+            onShare = { com.example.ui.screens.admin.shareLivePreviewUrl(context, tournament, tournament.buildLivePreviewUrl()) },
+            onOpenBrowser = { com.example.ui.screens.admin.openLivePreviewInBrowser(context, tournament.buildLivePreviewUrl()) }
+        )
+    }
+
+    if (showLiveQr) {
+        val url = tournament.buildLivePreviewUrl()
+        AlertDialog(
+            onDismissRequest = { showLiveQr = false },
+            title = { Text("Scan to Watch Live") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    DeterministicQrGraphic(seed = url)
+                    Spacer(Modifier.height(8.dp))
+                    Text(url, style = MaterialTheme.typography.bodySmall, color = SgSecondaryBlue, maxLines = 2)
+                }
+            },
+            confirmButton = {
+                Button(onClick = { com.example.ui.screens.admin.copyLivePreviewUrl(context, url); showLiveQr = false }) { Text("Copy URL") }
+            },
+            dismissButton = { TextButton(onClick = { showLiveQr = false }) { Text("Close") } }
+        )
+    }
 
     editingMatchDetailsId?.let { targetId ->
         val m = matches.firstOrNull { it.id == targetId }
@@ -494,22 +541,46 @@ fun TournamentAdminScreen(
 
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (selectedTab) {
-                0 -> connectedTeamsTabContent(
-                    tournament = tournament,
-                    teams = teams,
-                    matches = matches,
-                    globalTeams = globalTeams,
-                    globalPlayers = globalPlayers,
-                    isBusy = isBusy,
-                    teamMode = teamMode,
-                    onChangeMode = { teamMode = it },
-                    onCreateGlobalTeamAndRegister = onCreateGlobalTeamAndRegister,
-                    onLinkExistingTeam = onLinkExistingTeam,
-                    onBulkImport = onBulkImportTeams,
-                    onRequestRemoveTeam = { tm, played -> teamToRemove = tm to played },
-                    onOpenTeam = onOpenTeam
-                )
-                1 -> connectedPlayersTabContent(
+                0 -> { // Live & Share
+                    item {
+                        com.example.ui.screens.admin.TournamentLivePreviewControlCard(
+                            tournament = tournament,
+                            liveMatchCount = matches.count { it.status == MatchStatus.LIVE.name },
+                            isBusy = isBusy,
+                            onSave = onUpdateLivePreview,
+                            onPreviewInApp = { showLiveViewerPreview = true },
+                            onShowQr = { showLiveQr = true }
+                        )
+                    }
+                }
+                2 -> {
+                    if (onRequestGlobalTeamRegistration != null) {
+                        item {
+                            OutlinedButton(
+                                onClick = { showRequestGlobalTeamDialog = true },
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                            ) {
+                                Text("Request Existing Global Team (Owner Approval)")
+                            }
+                        }
+                    }
+                    connectedTeamsTabContent(
+                        tournament = tournament,
+                        teams = teams,
+                        matches = matches,
+                        globalTeams = globalTeams,
+                        globalPlayers = globalPlayers,
+                        isBusy = isBusy,
+                        teamMode = teamMode,
+                        onChangeMode = { teamMode = it },
+                        onCreateGlobalTeamAndRegister = onCreateGlobalTeamAndRegister,
+                        onLinkExistingTeam = onLinkExistingTeam,
+                        onBulkImport = onBulkImportTeams,
+                        onRequestRemoveTeam = { tm, played -> teamToRemove = tm to played },
+                        onOpenTeam = onOpenTeam
+                    )
+                }
+                3 -> connectedPlayersTabContent(
                     tournament = tournament,
                     teams = teams,
                     players = players,
@@ -526,7 +597,7 @@ fun TournamentAdminScreen(
                     onRemovePlayerFromSquad = onRemovePlayerFromSquad,
                     onOpenPlayer = onOpenPlayer
                 )
-                2 -> { // Fixtures
+                1 -> { // Fixtures
                     val activeTeamCount = teams.count { it.registrationStatus != "REMOVED" }
                     item {
                         Button(
@@ -577,7 +648,7 @@ fun TournamentAdminScreen(
                         }
                     }
                 }
-                3 -> { // Granular Roles & Permissions
+                4 -> { // Granular Roles & Permissions
                     item {
                         var inviteUid by remember { mutableStateOf("") }
                         var selectedRole by remember { mutableStateOf(AdminRole.TEAM_MANAGER.name) }
@@ -647,7 +718,7 @@ fun TournamentAdminScreen(
                         }
                     }
                 }
-                4 -> { // News & Media
+                5 -> { // News & Media
                     item {
                         var nTitle by remember { mutableStateOf("") }
                         var nContent by remember { mutableStateOf("") }
@@ -688,7 +759,7 @@ fun TournamentAdminScreen(
                         }
                     }
                 }
-                5 -> { // Audit History
+                6 -> { // Audit History
                     if (auditLogs.isEmpty()) {
                         item { Text("Audit entries record automatically for every admin action.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
@@ -703,7 +774,7 @@ fun TournamentAdminScreen(
                         }
                     }
                 }
-                6 -> { // Settings
+                7 -> { // Settings
                     item {
                         Text("Tournament Status", style = MaterialTheme.typography.titleMedium, color = SgPrimaryBlue)
                         Spacer(Modifier.height(6.dp))

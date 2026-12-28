@@ -62,6 +62,11 @@ enum class PlatformAdminRole(
         "Media Manager",
         "Upload, moderate & feature photos, highlights & news articles",
         listOf("MEDIA", "NEWS")
+    ),
+    PUBLISHER(
+        "Publisher",
+        "Publish & manage news articles, editorial videos, images & drafts (own content only unless approved)",
+        PublisherPermissions.defaultPermissions
     );
 
     companion object {
@@ -144,43 +149,63 @@ enum class LiveEventType(
 }
 
 enum class AdminNavSection(val title: String, val group: String) {
-    DASHBOARD("Dashboard", "Overview"),
-    LIVE_CONTROL("Live Control Center", "Match Operations"),
-    MATCHES("Matches", "Match Operations"),
-    GOALS_EVENTS("Goals & Events", "Match Operations"),
-    PENALTIES("Penalties", "Match Operations"),
-    TOURNAMENTS("Tournaments", "Competitions"),
-    FIXTURE_GENERATOR("Fixture Generator", "Competitions"),
-    COMPETITIONS("Competitions", "Competitions"),
-    TEAMS("Teams", "Competitions"),
-    PLAYERS("Players", "Competitions"),
-    REFEREES("Referees", "Competitions"),
-    DB_OVERVIEW("Database Overview", "Football Database"),
+    // 1. Command & Live
+    DASHBOARD("Command Overview", "Command & Live"),
+    LIVE_CONTROL("Live Score Console", "Command & Live"),
+    LIVE_PREVIEW("Live Preview URLs", "Command & Live"),
+
+    // 2. Tournaments & Matches
+    TOURNAMENTS("Tournaments", "Tournaments & Matches"),
+    FIXTURE_GENERATOR("Fixture Generator", "Tournaments & Matches"),
+    MATCHES("Match Schedule", "Tournaments & Matches"),
+    GOALS_EVENTS("Goals & Events", "Tournaments & Matches"),
+    PENALTIES("Penalties", "Tournaments & Matches"),
+    STANDINGS("Standings", "Tournaments & Matches"),
+    STATISTICS("Statistics", "Tournaments & Matches"),
+    COMPETITIONS("Competitions", "Tournaments & Matches"),
+    REFEREES("Referees", "Tournaments & Matches"),
+
+    // 3. Football Database
+    DB_OVERVIEW("Database Hub", "Football Database"),
     DB_COUNTRIES("Countries", "Football Database"),
-    DB_TEAMS("Teams", "Football Database"),
-    DB_PLAYERS("Players", "Football Database"),
-    STANDINGS("Standings", "Analytics"),
-    STATISTICS("Statistics", "Analytics"),
-    PREDICTION_MANAGEMENT("Predictions", "Platform Management"),
-    USERS_ROLES("Users & Roles", "Platform Management"),
-    USERS("Users", "Platform Management"),
-    ORGANIZATIONS("Organizations", "Platform Management"),
-    TOURNAMENT_ADMINS("Tournament Admins", "Platform Management"),
-    MEDIA_CENTER("Media Center", "Content & Comms"),
-    NEWS_ARTICLES("News & Articles", "Content & Comms"),
-    ADS_MANAGER("Ads Manager", "Content & Comms"),
-    NOTIFICATIONS("Notifications", "Content & Comms"),
-    REPORTS("Reports & Moderation", "Content & Comms"),
-    AI_BUILDER("Feature Builder", "AI Studio"),
-    AI_CREATIONS("My AI Creations", "AI Studio"),
-    AI_TEMPLATES("Feature Templates", "AI Studio"),
-    AI_PREVIEW_TEST("Preview & Testing", "AI Studio"),
-    AI_PUBLISHED("Published Features", "AI Studio"),
-    AI_SETTINGS("AI Settings", "AI Studio"),
-    AI_ACTIVITY_LOGS("AI Activity Logs", "AI Studio"),
-    FOOTBALL_API("Football Data API", "System"),
-    AUDIT_LOGS("Audit Logs", "System"),
-    PLATFORM_SETTINGS("Platform Settings", "System")
+    DB_TEAMS("Global Teams", "Football Database"),
+    DB_PLAYERS("Global Players", "Football Database"),
+    TEAMS("Tournament Teams", "Football Database"),
+    PLAYERS("Tournament Squads", "Football Database"),
+
+    // 4. Community & Content
+    PUBLISHER_DASHBOARD("Publisher Studio", "Community & Content"),
+    CONTENT_REVIEWS("Content Approvals", "Community & Content"),
+    NEWS_ARTICLES("News & Articles", "Community & Content"),
+    MEDIA_CENTER("Media Center", "Community & Content"),
+    POLLS_ADMIN("Daily Polls", "Community & Content"),
+    FANTASY_ADMIN("Fantasy Football", "Community & Content"),
+    XP_ADMIN("XP & Badges", "Community & Content"),
+    PREDICTION_MANAGEMENT("Predictions", "Community & Content"),
+
+    // 5. Growth & Moderation
+    ADS_MANAGER("Ads & Sponsors", "Growth & Moderation"),
+    NOTIFICATIONS("Broadcast Alerts", "Growth & Moderation"),
+    REPORTS("Reports & Safety", "Growth & Moderation"),
+    ORGANIZATIONS("Organizations", "Growth & Moderation"),
+    TEAM_OWNERSHIP("Team Ownership", "Growth & Moderation"),
+    REGISTRATION_REQUESTS("Registration Requests", "Growth & Moderation"),
+    SECURITY_CODES("Security Codes", "Growth & Moderation"),
+
+    // 6. System & AI Studio
+    USERS_ROLES("Users & Roles", "System & AI Studio"),
+    USERS("User Directory", "System & AI Studio"),
+    TOURNAMENT_ADMINS("Tournament Admins", "System & AI Studio"),
+    AI_BUILDER("AI Feature Builder", "System & AI Studio"),
+    AI_CREATIONS("My AI Creations", "System & AI Studio"),
+    AI_TEMPLATES("AI Templates", "System & AI Studio"),
+    AI_PREVIEW_TEST("AI Preview & Test", "System & AI Studio"),
+    AI_PUBLISHED("Published AI", "System & AI Studio"),
+    AI_SETTINGS("AI Settings", "System & AI Studio"),
+    AI_ACTIVITY_LOGS("AI Activity Logs", "System & AI Studio"),
+    FOOTBALL_API("Football Data API", "System & AI Studio"),
+    AUDIT_LOGS("Audit Logs", "System & AI Studio"),
+    PLATFORM_SETTINGS("Platform Settings", "System & AI Studio")
 }
 
 @Keep

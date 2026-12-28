@@ -49,8 +49,11 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -104,6 +107,9 @@ fun SuperAdminScreen(
     aiStudioViewModel: AiStudioViewModel? = null,
     predictionsViewModel: PredictionsViewModel? = null,
     onboardingViewModel: OnboardingViewModel? = null,
+    communityViewModel: com.example.viewmodel.CommunityViewModel? = null,
+    publisherViewModel: com.example.viewmodel.PublisherViewModel? = null,
+    teamMgmtViewModel: com.example.viewmodel.TeamManagementViewModel? = null,
     globalTeams: List<GlobalTeamDoc> = emptyList(),
     globalPlayers: List<GlobalPlayerDoc> = emptyList(),
     onExitAdmin: () -> Unit,
@@ -292,10 +298,21 @@ fun SuperAdminScreen(
                         Box(Modifier.fillMaxSize().padding(innerPadding).padding(12.dp)) {
                             when (section) {
                                 AdminNavSection.DASHBOARD -> AdminDashboardSection(
-                                    users = users, tournaments = tournaments, teams = teams, players = players,
+                                    users = users, tournaments = tournaments, selectedTournament = selectedTournament,
+                                    teams = teams, players = players,
                                     matches = matches, media = media, reports = reports, auditLogs = auditLogs,
                                     onNavigate = viewModel::setSection,
                                     onOpenMatch = { viewModel.selectMatch(it) }
+                                )
+                                AdminNavSection.LIVE_PREVIEW -> AdminLivePreviewSection(
+                                    tournaments = tournaments,
+                                    selectedTournament = selectedTournament,
+                                    teams = teams,
+                                    matches = matches,
+                                    isBusy = isBusy,
+                                    onSelectTournament = viewModel::selectTournament,
+                                    onSaveLivePreview = viewModel::updateTournamentLivePreview,
+                                    onOpenLiveConsole = { viewModel.setSection(AdminNavSection.LIVE_CONTROL) }
                                 )
                                 AdminNavSection.LIVE_CONTROL -> AdminLiveControlSection(
                                     matches = matches, selectedMatch = selectedMatch,
@@ -442,9 +459,93 @@ fun SuperAdminScreen(
                                     onDeleteRole = viewModel::deleteCustomPlatformRole
                                 )
                                 AdminNavSection.ORGANIZATIONS -> AdminOrganizationsSection(allOrganizations, allCreators, tournaments, searchQuery, viewModel::setOrganizationStatus)
+                                AdminNavSection.TEAM_OWNERSHIP -> teamMgmtViewModel?.let { tmvm ->
+                                    val ownerships by tmvm.adminOwnerships.collectAsStateWithLifecycle()
+                                    AdminTeamOwnershipSection(
+                                        globalTeams = globalTeams,
+                                        ownerships = ownerships,
+                                        searchQuery = searchQuery,
+                                        onSetDisputeStatus = tmvm::setOwnershipDispute,
+                                        onOpenTeam = onOpenTeam
+                                    )
+                                } ?: Text("Team management service unavailable.", color = SgTextSecondary)
+                                AdminNavSection.REGISTRATION_REQUESTS -> teamMgmtViewModel?.let { tmvm ->
+                                    val reqs by tmvm.adminRegistrationRequests.collectAsStateWithLifecycle()
+                                    AdminRegistrationRequestsSection(
+                                        requests = reqs,
+                                        searchQuery = searchQuery,
+                                        onDecide = tmvm::decideRegistration
+                                    )
+                                } ?: Text("Registration service unavailable.", color = SgTextSecondary)
+                                AdminNavSection.SECURITY_CODES -> teamMgmtViewModel?.let { tmvm ->
+                                    val codes by tmvm.adminSecurityCodes.collectAsStateWithLifecycle()
+                                    val logs by tmvm.adminActivityLogs.collectAsStateWithLifecycle()
+                                    AdminSecurityCodesSection(
+                                        codes = codes,
+                                        recentLogs = logs,
+                                        searchQuery = searchQuery,
+                                        onRevoke = tmvm::revokeSecurityCode
+                                    )
+                                } ?: Text("Security codes service unavailable.", color = SgTextSecondary)
                                 AdminNavSection.TOURNAMENT_ADMINS -> AdminRolesSection(adminProfiles, isSuperAdmin, viewModel::saveAdminRole)
                                 AdminNavSection.MEDIA_CENTER -> AdminMediaCenterSection(media, viewModel::saveMedia, viewModel::moderateMedia)
                                 AdminNavSection.NEWS_ARTICLES -> AdminNewsSection(news, viewModel::publishNews)
+                                AdminNavSection.PUBLISHER_DASHBOARD -> publisherViewModel?.let { pvm ->
+                                    val myArt by pvm.myArticles.collectAsStateWithLifecycle()
+                                    val myVid by pvm.myVideos.collectAsStateWithLifecycle()
+                                    val myImg by pvm.myImages.collectAsStateWithLifecycle()
+                                    val upProg by pvm.uploadProgress.collectAsStateWithLifecycle()
+                                    com.example.ui.screens.publisher.PublisherDashboardScreen(
+                                        myArticles = myArt,
+                                        myVideos = myVid,
+                                        myImages = myImg,
+                                        canPublishDirect = isSuperAdmin || com.example.data.model.PublisherPermissions.PUBLISH_DIRECT in st.effectivePermissions,
+                                        uploadProgress = upProg,
+                                        onBack = { viewModel.setSection(AdminNavSection.DASHBOARD) },
+                                        onSaveArticle = pvm::saveArticle,
+                                        onUploadImage = pvm::uploadEditorialImage,
+                                        onAddVideo = pvm::addVideo
+                                    )
+                                }
+                                AdminNavSection.CONTENT_REVIEWS -> publisherViewModel?.let { pvm ->
+                                    val allArt by pvm.allAdminArticles.collectAsStateWithLifecycle()
+                                    AdminContentApprovalSection(
+                                        articles = allArt,
+                                        onReview = pvm::reviewArticle,
+                                        onSetStatus = pvm::setArticleStatus
+                                    )
+                                }
+                                AdminNavSection.POLLS_ADMIN -> communityViewModel?.let { cvm ->
+                                    val allPolls by cvm.adminPolls.collectAsStateWithLifecycle()
+                                    AdminPollsSection(
+                                        polls = allPolls,
+                                        onSavePoll = cvm::savePoll,
+                                        onSetPollStatus = cvm::setPollStatus
+                                    )
+                                }
+                                AdminNavSection.FANTASY_ADMIN -> communityViewModel?.let { cvm ->
+                                    val fComps by cvm.fantasyCompetitions.collectAsStateWithLifecycle()
+                                    val fGws by cvm.fantasyGameweeks.collectAsStateWithLifecycle()
+                                    val fRules by cvm.fantasyScoringRules.collectAsStateWithLifecycle()
+                                    AdminFantasySection(
+                                        competitions = fComps,
+                                        gameweeks = fGws,
+                                        scoringRules = fRules,
+                                        onSaveCompetition = cvm::saveFantasyCompetition,
+                                        onSaveGameweek = cvm::saveFantasyGameweek,
+                                        onSaveScoringRules = cvm::saveFantasyScoringRules
+                                    )
+                                }
+                                AdminNavSection.XP_ADMIN -> communityViewModel?.let { cvm ->
+                                    val xCfg by cvm.xpConfig.collectAsStateWithLifecycle()
+                                    val xBoard by cvm.xpLeaderboard.collectAsStateWithLifecycle()
+                                    AdminXpSection(
+                                        xpConfig = xCfg,
+                                        leaderboard = xBoard,
+                                        onSaveConfig = cvm::saveXpConfig,
+                                        onSeedBadges = cvm::seedBadges
+                                    )
+                                }
                                 AdminNavSection.ADS_MANAGER -> AdminAdsSection(
                                     ads = platformAds,
                                     isBusy = isBusy,
@@ -571,41 +672,119 @@ private fun AdminSidebarContent(
     onSelect: (AdminNavSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val grouped = remember(isSuperAdmin, effectivePermissions) {
+    var navSearch by remember { mutableStateOf("") }
+    val expandedGroups = remember {
+        mutableStateMapOf(
+            "Command & Live" to true,
+            "Tournaments & Matches" to true,
+            "Football Database" to false,
+            "Community & Content" to false,
+            "Growth & Moderation" to false,
+            "System & AI Studio" to false
+        )
+    }
+
+    // Auto-expand the group holding the currently selected section
+    LaunchedEffect(section) {
+        expandedGroups[section.group] = true
+    }
+
+    val grouped = remember(isSuperAdmin, effectivePermissions, navSearch) {
+        val q = navSearch.trim()
         AdminNavSection.entries
             .filter { SystemPlatformRoles.canAccessNavSection(it, isSuperAdmin, effectivePermissions) }
+            .filter { q.isEmpty() || it.title.contains(q, true) || it.group.contains(q, true) }
             .groupBy { it.group }
     }
     val controlLabel = when {
-        isSuperAdmin -> "SUPER ADMIN CONTROL"
-        role == PlatformAdminRole.PLATFORM_ADMIN -> "PLATFORM ADMIN CONTROL"
-        else -> "${role.title.uppercase()} CONTROL"
+        isSuperAdmin -> "SUPER ADMIN · V1.0 FINAL"
+        role == PlatformAdminRole.PLATFORM_ADMIN -> "PLATFORM ADMIN · V1.0"
+        else -> "${role.title.uppercase()} · V1.0"
     }
     Surface(modifier = modifier, color = SgBgSecondary, border = BorderStroke(1.dp, SgBorder)) {
         LazyColumn(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item {
-                Text("SG FOOTBALL", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = SgPrimaryBlue, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                Text(controlLabel, style = MaterialTheme.typography.labelSmall, color = SgTextSecondary, modifier = Modifier.padding(horizontal = 8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("SG FOOTBALL", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = SgPrimaryBlue)
+                        Text(controlLabel, style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
+                    }
+                    AdminStatusPill("LIVE", SgSuccessGreen)
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = navSearch,
+                    onValueChange = { navSearch = it },
+                    placeholder = { Text("Jump to tool…", style = MaterialTheme.typography.labelSmall) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = SgBorder)
             }
             grouped.forEach { (groupName, itemsList) ->
-                item {
-                    Text(groupName.uppercase(), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = SgSecondaryBlue, modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp))
-                }
-                items(itemsList, key = { it.name }) { nav ->
-                    val active = nav == section
+                val isOpen = navSearch.isNotBlank() || (expandedGroups[groupName] ?: true)
+                item(key = "hdr_$groupName") {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (active) SgAccentBlue.copy(alpha = 0.28f) else Color.Transparent,
-                        border = if (active) BorderStroke(1.dp, SgPrimaryBlue.copy(alpha = 0.6f)) else null,
-                        modifier = Modifier.fillMaxWidth().clickable { onSelect(nav) }
+                        color = Color.Transparent,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandedGroups[groupName] = !isOpen }
+                            .padding(vertical = 2.dp)
                     ) {
-                        Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(nav.icon(), contentDescription = null, tint = if (active) SgPrimaryBlue else SgTextSecondary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(nav.title, style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Normal), color = if (active) Color.White else SgTextMain)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                groupName.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = SgSecondaryBlue
+                            )
+                            Text(
+                                "${itemsList.size}  ${if (isOpen) "▾" else "▸"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SgTextSecondary
+                            )
                         }
                     }
+                }
+                if (isOpen) {
+                    items(itemsList, key = { it.name }) { nav ->
+                        val active = nav == section
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) SgAccentBlue.copy(alpha = 0.28f) else Color.Transparent,
+                            border = if (active) BorderStroke(1.dp, SgPrimaryBlue.copy(alpha = 0.6f)) else null,
+                            modifier = Modifier.fillMaxWidth().clickable { onSelect(nav) }
+                        ) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(nav.icon(), contentDescription = null, tint = if (active) SgPrimaryBlue else SgTextSecondary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    nav.title,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Normal),
+                                    color = if (active) Color.White else SgTextMain
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (grouped.isEmpty()) {
+                item {
+                    Text(
+                        "No admin tools match \"$navSearch\"",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SgTextSecondary,
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
             }
         }

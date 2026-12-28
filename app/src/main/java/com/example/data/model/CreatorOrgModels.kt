@@ -179,6 +179,12 @@ data class OrganizationCustomRoleDoc(
     val ownerId: String = "",
     val name: String = "",
     val description: String = "",
+    val iconName: String = "Shield",
+    val colorHex: String = "#00A8FF",
+    val scopeType: String = "ENTIRE_ORG",
+    val scopedTeamIds: List<String> = emptyList(),
+    val scopedTournamentIds: List<String> = emptyList(),
+    val scopedDepartment: String = "",
     val permissions: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
