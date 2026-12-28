@@ -1,13 +1,17 @@
 package com.example.data.remote
 
 import android.net.Uri
+import android.util.Log
 import com.example.data.model.ArticleStatus
 import com.example.data.model.ContentReviewDoc
+import com.example.data.model.NewsArticle
 import com.example.data.model.NewsArticleDoc
 import com.example.data.model.NewsBookmarkDoc
+import com.example.data.model.PlatformNewsDoc
 import com.example.data.model.PublishedImageDoc
 import com.example.data.model.PublishedVideoDoc
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -21,6 +25,7 @@ class PublisherRepository(
     private val firestore: FirebaseFirestore
 ) {
     private val articles = firestore.collection("newsArticles")
+    private val platformNews = firestore.collection("platformNews")
     private val bookmarks = firestore.collection("newsBookmarks")
     private val videos = firestore.collection("publishedVideos")
     private val images = firestore.collection("publishedImages")
@@ -30,10 +35,59 @@ class PublisherRepository(
     fun observePublishedArticles(): Flow<List<NewsArticleDoc>> = callbackFlow {
         val reg = articles
             .whereEqualTo("status", ArticleStatus.PUBLISHED.name)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(100)
-            .addSnapshotListener { snap, _ ->
-                trySend(snap?.documents.orEmpty().mapNotNull { it.toObject(NewsArticleDoc::class.java)?.copy(id = it.id) })
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    Log.w(TAG, "observePublishedArticles failed", err)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents.orEmpty()
+                    .mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(NewsArticleDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(id = doc.id)
+                        }.getOrNull()
+                    }
+                    .sortedByDescending { (it.publishedAt ?: it.createdAt ?: it.updatedAt)?.seconds ?: 0L }
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    /** Public stream of Super Admin published articles (works in both guest mode and signed-in APKs). */
+    fun observePublicPlatformNews(): Flow<List<NewsArticle>> = callbackFlow {
+        val reg = platformNews
+            .whereEqualTo("status", "PUBLISHED")
+            .limit(100)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    Log.w(TAG, "observePublicPlatformNews failed", err)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents.orEmpty()
+                    .mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(PlatformNewsDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(id = doc.id)
+                        }.getOrNull()
+                    }
+                    .sortedByDescending { (it.createdAt ?: it.updatedAt)?.seconds ?: 0L }
+                    .map { n ->
+                        NewsArticle(
+                            id = n.id,
+                            title = n.title,
+                            summary = n.summary,
+                            content = n.content,
+                            category = n.category,
+                            author = n.authorName,
+                            dateLabel = n.createdAt?.toDate()?.toString()?.take(10) ?: "Published",
+                            accentHex = if (n.featuredFlag) "#00A8FF" else "#38BDF8",
+                            isDemo = false
+                        )
+                    }
+                trySend(list)
             }
         awaitClose { reg.remove() }
     }
@@ -45,18 +99,43 @@ class PublisherRepository(
             return@callbackFlow
         }
         val reg = articles.whereEqualTo("authorId", authorId)
-            .orderBy("updatedAt", Query.Direction.DESCENDING)
             .limit(100)
-            .addSnapshotListener { snap, _ ->
-                trySend(snap?.documents.orEmpty().mapNotNull { it.toObject(NewsArticleDoc::class.java)?.copy(id = it.id) })
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    Log.w(TAG, "observeArticlesByAuthor failed", err)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents.orEmpty()
+                    .mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(NewsArticleDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(id = doc.id)
+                        }.getOrNull()
+                    }
+                    .sortedByDescending { (it.updatedAt ?: it.createdAt)?.seconds ?: 0L }
+                trySend(list)
             }
         awaitClose { reg.remove() }
     }
 
     fun observeAllArticlesForAdmin(): Flow<List<NewsArticleDoc>> = callbackFlow {
-        val reg = articles.orderBy("updatedAt", Query.Direction.DESCENDING).limit(150)
-            .addSnapshotListener { snap, _ ->
-                trySend(snap?.documents.orEmpty().mapNotNull { it.toObject(NewsArticleDoc::class.java)?.copy(id = it.id) })
+        val reg = articles.limit(150)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    Log.w(TAG, "observeAllArticlesForAdmin failed", err)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents.orEmpty()
+                    .mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(NewsArticleDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(id = doc.id)
+                        }.getOrNull()
+                    }
+                    .sortedByDescending { (it.updatedAt ?: it.createdAt)?.seconds ?: 0L }
+                trySend(list)
             }
         awaitClose { reg.remove() }
     }
@@ -67,7 +146,12 @@ class PublisherRepository(
             awaitClose {}
             return@callbackFlow
         }
-        val reg = bookmarks.whereEqualTo("userId", userId).addSnapshotListener { snap, _ ->
+        val reg = bookmarks.whereEqualTo("userId", userId).addSnapshotListener { snap, err ->
+            if (err != null) {
+                Log.w(TAG, "observeBookmarks failed", err)
+                trySend(emptySet())
+                return@addSnapshotListener
+            }
             trySend(snap?.documents.orEmpty().mapNotNull { it.getString("articleId") }.toSet())
         }
         awaitClose { reg.remove() }
@@ -79,7 +163,12 @@ class PublisherRepository(
         } else {
             videos.whereEqualTo("status", "PUBLISHED").limit(50)
         }
-        val reg = q.addSnapshotListener { snap, _ ->
+        val reg = q.addSnapshotListener { snap, err ->
+            if (err != null) {
+                Log.w(TAG, "observeVideos failed", err)
+                trySend(emptyList())
+                return@addSnapshotListener
+            }
             trySend(snap?.documents.orEmpty().mapNotNull { it.toObject(PublishedVideoDoc::class.java)?.copy(id = it.id) })
         }
         awaitClose { reg.remove() }
@@ -91,7 +180,12 @@ class PublisherRepository(
         } else {
             images.whereEqualTo("status", "PUBLISHED").limit(60)
         }
-        val reg = q.addSnapshotListener { snap, _ ->
+        val reg = q.addSnapshotListener { snap, err ->
+            if (err != null) {
+                Log.w(TAG, "observeImages failed", err)
+                trySend(emptyList())
+                return@addSnapshotListener
+            }
             trySend(snap?.documents.orEmpty().mapNotNull { it.toObject(PublishedImageDoc::class.java)?.copy(id = it.id) })
         }
         awaitClose { reg.remove() }
@@ -99,10 +193,19 @@ class PublisherRepository(
 
     fun observePendingReviews(): Flow<List<ContentReviewDoc>> = callbackFlow {
         val reg = reviews.orderBy("createdAt", Query.Direction.DESCENDING).limit(100)
-            .addSnapshotListener { snap, _ ->
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    Log.w(TAG, "observePendingReviews failed", err)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
                 trySend(snap?.documents.orEmpty().mapNotNull { it.toObject(ContentReviewDoc::class.java)?.copy(id = it.id) })
             }
         awaitClose { reg.remove() }
+    }
+
+    companion object {
+        private const val TAG = "PublisherRepository"
     }
 
     suspend fun saveArticle(

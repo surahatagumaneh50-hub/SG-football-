@@ -120,7 +120,9 @@ fun ProfileScreen(
     onRespondInvitation: (OrganizationInvitationDoc, Boolean) -> Unit = { _, _ -> },
     tournaments: List<TournamentDoc> = emptyList(),
     hasOsNotificationPermission: Boolean = false,
+    fcmSynced: Boolean = false,
     onRequestEnablePush: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
     onSetNotificationsEnabled: (Boolean) -> Unit = {},
     onSendTestNotification: () -> Unit = {},
     adminRole: PlatformAdminRole? = null,
@@ -408,16 +410,46 @@ fun ProfileScreen(
 
         // Theme & Notification Settings
         item {
+            val pushActive = localPrefs.notificationsEnabled && hasOsNotificationPermission
+            val statusLabel = when {
+                pushActive && fcmSynced -> "Active · Push Connected"
+                pushActive -> "Active · Device Alerts On"
+                !hasOsNotificationPermission -> "Permission Needed"
+                else -> "Disabled"
+            }
+            val statusColor = when {
+                pushActive -> SgSuccessGreen
+                !hasOsNotificationPermission -> SgWarningYellow
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = SgPrimaryBlue, modifier = Modifier.size(18.dp))
-                        Text("Appearance & Alerts", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = SgPrimaryBlue, modifier = Modifier.size(18.dp))
+                            Text("Appearance & Alerts", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = statusColor.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = statusColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                     ToggleSettingRow("Dark Mode (Official SG Theme)", localPrefs.darkTheme, onSetDarkTheme)
                     ToggleSettingRow(
                         label = "Push Notifications",
-                        checked = localPrefs.notificationsEnabled && hasOsNotificationPermission
+                        checked = pushActive
                     ) { enable ->
                         if (enable && !hasOsNotificationPermission) {
                             onRequestEnablePush()
@@ -425,14 +457,47 @@ fun ProfileScreen(
                             onSetNotificationsEnabled(enable)
                         }
                     }
-                    if (!hasOsNotificationPermission && localPrefs.notificationsEnabled) {
-                        Text(
-                            text = "Notification permission is turned off in Android settings.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SgWarningYellow
-                        )
+                    if (!pushActive) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = (if (!hasOsNotificationPermission) SgWarningYellow else SgPrimaryBlue).copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, (if (!hasOsNotificationPermission) SgWarningYellow else SgPrimaryBlue).copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = if (!hasOsNotificationPermission) {
+                                        "Allow Android notification permission to receive goals, match updates, and breaking news even when the app is closed."
+                                    } else {
+                                        "Turn on push notifications to receive live match events and newly published articles."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (!hasOsNotificationPermission) SgWarningYellow else MaterialTheme.colorScheme.onSurface
+                                )
+                                Button(
+                                    onClick = onRequestEnablePush,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SgPrimaryBlue, contentColor = Color(0xFF001423)),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("profile_enable_push_button")
+                                ) {
+                                    Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Enable Push Notifications")
+                                }
+                                if (!hasOsNotificationPermission) {
+                                    OutlinedButton(
+                                        onClick = onOpenNotificationSettings,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, SgWarningYellow.copy(alpha = 0.6f)),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("profile_open_notif_settings_button")
+                                    ) {
+                                        Text("Open Android Notification Settings", color = SgWarningYellow)
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
                     ToggleSettingRow("Goal & Penalty Alerts", localPrefs.notifyGoals) { onNotifyToggle("goals", it) }
                     ToggleSettingRow("Red & Yellow Card Alerts", localPrefs.notifyCards) { onNotifyToggle("cards", it) }
                     ToggleSettingRow("Substitution Alerts", localPrefs.notifySubstitutions) { onNotifyToggle("substitutions", it) }
@@ -444,7 +509,7 @@ fun ProfileScreen(
                         onClick = onSendTestNotification,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, SgPrimaryBlue.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("profile_send_test_alert_button")
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("profile_send_test_alert_button")
                     ) {
                         Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = SgPrimaryBlue, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))

@@ -425,7 +425,7 @@ fun SgFootballAppRoot() {
                             }
                         )
                     } else null
-                    val publisherVm: com.example.viewmodel.PublisherViewModel? = if (uid != null && firebaseReady) {
+                    val publisherVm: com.example.viewmodel.PublisherViewModel? = if (firebaseReady) {
                         viewModel(
                             key = "publisher_$sessionKey",
                             factory = viewModelFactory {
@@ -435,7 +435,7 @@ fun SgFootballAppRoot() {
                                     com.example.viewmodel.PublisherViewModel(
                                         publisherRepo = com.example.data.remote.PublisherRepository(db),
                                         xpRepo = com.example.data.remote.XpRepository(db),
-                                        currentUserId = uid,
+                                        currentUserId = uid.orEmpty(),
                                         currentUserName = currentUser?.displayName.orEmpty(),
                                         currentUserPhoto = currentUser?.photoUrl?.toString().orEmpty()
                                     )
@@ -652,6 +652,10 @@ private fun SgFootballMainShell(
     val originalMatches by viewModel.originalMatches.collectAsStateWithLifecycle()
     val originalPlayers by viewModel.originalPlayerLeaderboard.collectAsStateWithLifecycle()
     val originalNews by viewModel.originalNews.collectAsStateWithLifecycle()
+    val publicPlatformNews = publisherViewModel?.publicPlatformNews?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val mergedPlatformNews = remember(originalNews, publicPlatformNews) {
+        (originalNews + publicPlatformNews).distinctBy { it.id }
+    }
     val liveChannels by viewModel.originalLiveChannels.collectAsStateWithLifecycle()
     val originalTeams by viewModel.originalTeams.collectAsStateWithLifecycle()
 
@@ -778,6 +782,9 @@ private fun SgFootballMainShell(
     var hasOsNotifPermission by remember {
         mutableStateOf(SgNotificationManager.hasNotificationPermission(context))
     }
+    var fcmSynced by remember {
+        mutableStateOf(com.example.notifications.FcmRegistrationHelper.isTokenSynced(context))
+    }
     var seededInitialBroadcasts by remember { mutableStateOf(false) }
     val sessionProcessedBroadcastIds = remember { mutableSetOf<String>() }
 
@@ -785,10 +792,32 @@ private fun SgFootballMainShell(
         SgNotificationManager.ensureChannels(context)
     }
 
+    LaunchedEffect(
+        hasOsNotifPermission,
+        localPrefs.notificationsEnabled,
+        localPrefs.notifyGoals,
+        localPrefs.notifyCards,
+        localPrefs.notifySubstitutions,
+        localPrefs.notifyKickoff,
+        localPrefs.notifyTournaments,
+        localPrefs.notifyNews,
+        localPrefs.favoriteTeamIds,
+        localPrefs.favoriteLeagueIds,
+        viewModel.currentUserId
+    ) {
+        com.example.notifications.FcmRegistrationHelper.syncFcmTokenAndTopics(
+            context = context,
+            prefs = localPrefs
+        ) { ok ->
+            fcmSynced = ok && localPrefs.notificationsEnabled && hasOsNotifPermission
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasOsNotifPermission = SgNotificationManager.hasNotificationPermission(context)
+                fcmSynced = com.example.notifications.FcmRegistrationHelper.isTokenSynced(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -802,6 +831,10 @@ private fun SgFootballMainShell(
         hasOsNotifPermission = enabledNow
         if (enabledNow) {
             viewModel.setNotificationsEnabled(true)
+            com.example.notifications.FcmRegistrationHelper.syncFcmTokenAndTopics(
+                context = context,
+                prefs = localPrefs.copy(notificationsEnabled = true)
+            ) { ok -> fcmSynced = ok }
             viewModel.postMessage("Push notifications enabled!")
         } else {
             viewModel.postMessage("Enable notifications in Android Settings to receive live alerts.")
@@ -813,6 +846,10 @@ private fun SgFootballMainShell(
         hasOsNotifPermission = alreadyGranted
         if (alreadyGranted) {
             viewModel.setNotificationsEnabled(true)
+            com.example.notifications.FcmRegistrationHelper.syncFcmTokenAndTopics(
+                context = context,
+                prefs = localPrefs.copy(notificationsEnabled = true)
+            ) { ok -> fcmSynced = ok }
             viewModel.postMessage("Push notifications enabled!")
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -987,7 +1024,7 @@ private fun SgFootballMainShell(
                                     competitions = competitions,
                                     matches = originalMatches,
                                     players = originalPlayers,
-                                    news = originalNews,
+                                    news = mergedPlatformNews,
                                     reminderIds = localPrefs.reminderMatchIds,
                                     onNavigate = ::navigate,
                                     onOpenMatch = { id -> selectedMatchId = id; currentRoute = "match_detail" },
@@ -1353,7 +1390,7 @@ private fun SgFootballMainShell(
                                     val pubArticles = publisherViewModel?.publishedArticles?.collectAsStateWithLifecycle()?.value.orEmpty()
                                     val bookmarks = publisherViewModel?.bookmarkedArticleIds?.collectAsStateWithLifecycle()?.value.orEmpty()
                                     NewsScreen(
-                                        articles = originalNews,
+                                        articles = mergedPlatformNews,
                                         activeAds = activeAds,
                                         onAdImpression = handleAdImpression,
                                         onAdClick = handleAdClick,
@@ -1376,7 +1413,7 @@ private fun SgFootballMainShell(
                                         matches = originalMatches,
                                         players = originalPlayers,
                                         tournaments = (myList + pubList).distinctBy { it.id },
-                                        news = originalNews,
+                                        news = mergedPlatformNews,
                                         teams = globalTeams,
                                         onBack = { currentRoute = "home" },
                                         onOpenMatch = { id -> selectedMatchId = id; currentRoute = "match_detail" },
@@ -1404,6 +1441,7 @@ private fun SgFootballMainShell(
                                         apiStatusText = viewModel.dataProvider.statusDescription,
                                         onSignInClick = onRequestSignIn,
                                         onSignOutClick = {
+                                            com.example.notifications.FcmRegistrationHelper.removeCurrentTokenOnSignOut(context)
                                             signOutUser(CredentialManager.create(context), scope) {
                                                 viewModel.postMessage("Signed out")
                                             }
@@ -1423,7 +1461,9 @@ private fun SgFootballMainShell(
                                         onRespondInvitation = creatorViewModel::respondInvitation,
                                         tournaments = (myList + pubList).distinctBy { it.id },
                                         hasOsNotificationPermission = hasOsNotifPermission,
+                                        fcmSynced = fcmSynced,
                                         onRequestEnablePush = ::requestEnablePush,
+                                        onOpenNotificationSettings = { SgNotificationManager.openAppNotificationSettings(context) },
                                         onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
                                         onSendTestNotification = { viewModel.sendTestPushNotification(context) },
                                         adminRole = authorizedAdmin?.role,
@@ -1483,7 +1523,7 @@ private fun SgFootballMainShell(
                                                         com.example.ui.components.PersonalizedMyTeamsSection(
                                                             favTeams = favTeams,
                                                             matches = originalMatches,
-                                                            news = originalNews,
+                                                            news = mergedPlatformNews,
                                                             onOpenTeam = ::openTeamProfile,
                                                             onOpenMatch = { id -> selectedMatchId = id; currentRoute = "match_detail" },
                                                             onOpenNews = { currentRoute = "news" },

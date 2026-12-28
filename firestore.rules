@@ -1561,7 +1561,7 @@ service cloud.firestore {
 
     // --- Platform News & Homepage Banners ---
     match /platformNews/{newsId} {
-      allow get, list: if isSignedIn() && (resource.data.status == 'PUBLISHED' || isAdmin());
+      allow get, list: if resource.data.status == 'PUBLISHED' || (isSignedIn() && isAdmin());
       allow create, update: if isAdmin() && isValidId(newsId) &&
                                incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 140 &&
                                isOptString(incoming(), 'summary', 300) &&
@@ -1755,6 +1755,17 @@ service cloud.firestore {
                          ]))
                        );
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Device FCM Push Tokens (Strictly Owner-Isolated)
+      match /fcmTokens/{tokenId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(tokenId) &&
+                                 incoming().token is string && incoming().token.size() >= 20 && incoming().token.size() <= 4096 &&
+                                 incoming().platform is string && incoming().platform in ['android', 'ios', 'web'] &&
+                                 incoming().enabled is bool &&
+                                 incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+        allow delete: if isOwner(userId) && isValidId(tokenId);
+      }
 
       // User Notifications (Owner-Isolated)
       match /notifications/{notificationId} {
@@ -2428,12 +2439,11 @@ service cloud.firestore {
     // granted MANAGE_CONTENT / SUPER_ADMIN.
     // =========================================================================
     match /newsArticles/{articleId} {
-      allow get, list: if isSignedIn() && (
-                          resource.data.status == 'PUBLISHED' ||
+      allow get, list: if resource.data.status == 'PUBLISHED' || (isSignedIn() && (
                           resource.data.authorId == request.auth.uid ||
                           hasPublisherPerm('MANAGE_NEWS') ||
                           isPlatformSuperAdmin()
-                        );
+                        ));
       allow create: if isSignedIn() && isValidId(articleId) && isPublisher() &&
                        incoming().authorId == request.auth.uid &&
                        incoming().title is string && incoming().title.size() >= 3 && incoming().title.size() <= 160 &&
@@ -2482,12 +2492,11 @@ service cloud.firestore {
     }
 
     match /publishedVideos/{videoId} {
-      allow get, list: if isSignedIn() && (
-                          resource.data.status == 'PUBLISHED' ||
+      allow get, list: if resource.data.status == 'PUBLISHED' || (isSignedIn() && (
                           resource.data.ownerId == request.auth.uid ||
                           hasPublisherPerm('MANAGE_MEDIA') ||
                           isPlatformSuperAdmin()
-                        );
+                        ));
       allow create: if isSignedIn() && isValidId(videoId) &&
                        (hasPublisherPerm('publisher.upload_videos') || hasPublisherPerm('MANAGE_MEDIA')) &&
                        incoming().ownerId == request.auth.uid &&
@@ -2500,12 +2509,11 @@ service cloud.firestore {
     }
 
     match /publishedImages/{imageId} {
-      allow get, list: if isSignedIn() && (
-                          resource.data.status == 'PUBLISHED' ||
+      allow get, list: if resource.data.status == 'PUBLISHED' || (isSignedIn() && (
                           resource.data.ownerId == request.auth.uid ||
                           hasPublisherPerm('MANAGE_MEDIA') ||
                           isPlatformSuperAdmin()
-                        );
+                        ));
       allow create: if isSignedIn() && isValidId(imageId) &&
                        (hasPublisherPerm('publisher.upload_images') || hasPublisherPerm('MANAGE_MEDIA')) &&
                        incoming().ownerId == request.auth.uid &&

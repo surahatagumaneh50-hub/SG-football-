@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.ArticleStatus
 import com.example.data.model.ContentReviewDoc
+import com.example.data.model.NewsArticle
 import com.example.data.model.NewsArticleDoc
 import com.example.data.model.PublishedImageDoc
 import com.example.data.model.PublishedVideoDoc
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -35,20 +37,24 @@ class PublisherViewModel(
         publisherRepo.observePublishedArticles()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val publicPlatformNews: StateFlow<List<NewsArticle>> =
+        publisherRepo.observePublicPlatformNews()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val myArticles: StateFlow<List<NewsArticleDoc>> =
-        publisherRepo.observeArticlesByAuthor(currentUserId)
+        (if (currentUserId.isNotBlank()) publisherRepo.observeArticlesByAuthor(currentUserId) else flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val allAdminArticles: StateFlow<List<NewsArticleDoc>> =
-        publisherRepo.observeAllArticlesForAdmin()
+        (if (currentUserId.isNotBlank()) publisherRepo.observeAllArticlesForAdmin() else flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val bookmarkedArticleIds: StateFlow<Set<String>> =
-        publisherRepo.observeBookmarks(currentUserId)
+        (if (currentUserId.isNotBlank()) publisherRepo.observeBookmarks(currentUserId) else flowOf(emptySet()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     val myVideos: StateFlow<List<PublishedVideoDoc>> =
-        publisherRepo.observeVideos(currentUserId)
+        (if (currentUserId.isNotBlank()) publisherRepo.observeVideos(currentUserId) else flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val publicVideos: StateFlow<List<PublishedVideoDoc>> =
@@ -56,11 +62,11 @@ class PublisherViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val myImages: StateFlow<List<PublishedImageDoc>> =
-        publisherRepo.observeImages(currentUserId)
+        (if (currentUserId.isNotBlank()) publisherRepo.observeImages(currentUserId) else flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val contentReviews: StateFlow<List<ContentReviewDoc>> =
-        publisherRepo.observePendingReviews()
+        (if (currentUserId.isNotBlank()) publisherRepo.observePendingReviews() else flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun clearStatus() {
@@ -156,6 +162,7 @@ class PublisherViewModel(
     }
 
     fun recordArticleView(articleId: String) {
+        if (currentUserId.isBlank()) return
         viewModelScope.launch { publisherRepo.incrementArticleView(articleId) }
     }
 
