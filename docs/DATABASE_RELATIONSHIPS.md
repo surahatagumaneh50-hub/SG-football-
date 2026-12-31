@@ -1,0 +1,34 @@
+# SG Football — Database Relationships
+
+## Core Entity Relationship Map
+- **User (`userId`)**
+  - 1:1 `users/{userId}` (private auth profile)
+  - 1:1 `publicProfiles/{userId}` (public identity card)
+  - 1:1 `userXP/{userId}` & `userPreferences/{userId}`
+  - 1:N `platformRoleAssignments` (`uid__roleId`)
+  - 1:N `organizationMembers` & `teamMembers`
+  - 1:N `userFollows`, `userBlocks`, `predictions`, `pollVotes`, `fantasyTeams`, `userAchievements`, `newsBookmarks`
+  - 1:N `users/{userId}/fcmTokens` & `users/{userId}/notifications`
+- **Organisation (`organizationId`)**
+  - 1:N `organizationMembers`, `organizationRoles`, `organizationInvitations`, `organisationMedia`
+  - 1:N `teams` (via `organizationId`)
+  - 1:N `tournaments` (via `organizationId`)
+- **Global Team (`teamId`)**
+  - 1:1 `teamOwnerships/{teamId}`
+  - 1:N `teamMembers`, `teamInvitations`, `teamSecurityCodes`, `teamNews`, `teamMedia`, `teamStatistics`
+  - 1:N `teamPlayers` (active & historical spells)
+  - 1:N `tournaments/{tid}/teams` (via `globalTeamId` — no duplicate team records)
+  - 1:N `teamRegistrationRequests`
+- **Global Player (`playerId`)**
+  - 1:N `teamPlayers`, `playerTransfers`, `playerStatistics`, `playerMedia`
+  - 1:N `tournaments/{tid}/players` (via `globalPlayerId` — preserves career history)
+- **Tournament (`tournamentId`)**
+  - N:1 `organizations` (optional `organizationId`)
+  - 1:N `teams` (registrations referencing `globalTeamId`)
+  - 1:N `players` (registrations referencing `globalPlayerId`)
+  - 1:N `matches` (each referencing `homeTeamId` / `awayTeamId`, with `events` & `penaltyAttempts`)
+  - 1:N `matchLineups` → `lineupPlayers` & `matchSubstitutions`
+  - 1:N `news`, `media`, `auditLogs`
+- **Content (`contentId`)**
+  - References `authorId`, optional `relatedTeamId`, `relatedPlayerId`, `competitionId`, `countryId`.
+  - Moderation linked via `contentReviews` and `contentReports`.

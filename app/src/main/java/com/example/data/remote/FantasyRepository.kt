@@ -90,7 +90,7 @@ class FantasyRepository(
             payload["weeklyPoints"] = 0L
             payload["lastGameweekScored"] = 0L
             payload["lastScoreExplanation"] = ""
-            payload["createdAt"] = Timestamp.now()
+            payload["createdAt"] = FieldValue.serverTimestamp()
             ref.set(payload).await()
         } else {
             payload["totalPoints"] = existing.getLong("totalPoints") ?: 0L
@@ -114,7 +114,7 @@ class FantasyRepository(
             "description" to comp.description.trim().take(500),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        if (comp.id.isBlank()) payload["createdAt"] = Timestamp.now()
+        if (comp.id.isBlank()) payload["createdAt"] = FieldValue.serverTimestamp()
         ref.set(payload, SetOptions.merge()).await()
         ref.id
     }
@@ -131,7 +131,7 @@ class FantasyRepository(
             "fixtureMatchIds" to gw.fixtureMatchIds.take(30),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        if (gw.id.isBlank()) payload["createdAt"] = Timestamp.now()
+        if (gw.id.isBlank()) payload["createdAt"] = FieldValue.serverTimestamp()
         ref.set(payload, SetOptions.merge()).await()
         ref.id
     }

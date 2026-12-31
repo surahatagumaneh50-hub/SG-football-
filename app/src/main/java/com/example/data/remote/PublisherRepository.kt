@@ -219,7 +219,6 @@ class PublisherRepository(
         require(article.content.trim().length >= 10) { "Article content must be at least 10 characters." }
 
         val ref = if (article.id.isBlank()) articles.document() else articles.document(article.id)
-        val now = Timestamp.now()
         val payload = hashMapOf<String, Any?>(
             "contentId" to ref.id,
             "title" to article.title.trim().take(160),
@@ -245,13 +244,13 @@ class PublisherRepository(
             "language" to article.language.ifBlank { "en" },
             "featuredFlag" to article.featuredFlag,
             "scheduledAt" to article.scheduledAt,
-            "publishedAt" to if (targetStatus == ArticleStatus.PUBLISHED) now else article.publishedAt,
+            "publishedAt" to if (targetStatus == ArticleStatus.PUBLISHED) FieldValue.serverTimestamp() else article.publishedAt,
             "updatedAt" to FieldValue.serverTimestamp()
         )
         if (article.id.isBlank()) {
             payload["viewsCount"] = 0L
             payload["bookmarksCount"] = 0L
-            payload["createdAt"] = now
+            payload["createdAt"] = FieldValue.serverTimestamp()
             ref.set(payload).await()
         } else {
             ref.update(payload).await()
@@ -266,8 +265,8 @@ class PublisherRepository(
                     "authorName" to authorName.take(80),
                     "status" to "PENDING_REVIEW",
                     "reason" to "",
-                    "createdAt" to now,
-                    "updatedAt" to now
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
         }
@@ -291,7 +290,7 @@ class PublisherRepository(
             "reviewedBy" to reviewerUid,
             "rejectionReason" to if (approve) "" else reason.trim().take(500),
             "featuredFlag" to if (approve) feature else false,
-            "publishedAt" to if (approve) Timestamp.now() else null,
+            "publishedAt" to if (approve) FieldValue.serverTimestamp() else null,
             "updatedAt" to FieldValue.serverTimestamp()
         )
         articles.document(articleId).update(updates).await()
@@ -304,8 +303,8 @@ class PublisherRepository(
                 "reviewerName" to reviewerName.take(80),
                 "status" to if (approve) "APPROVED" else "REJECTED",
                 "reason" to reason.trim().take(500),
-                "createdAt" to Timestamp.now(),
-                "updatedAt" to Timestamp.now()
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
         logAudit(reviewerUid, reviewerName, if (approve) "ARTICLE_APPROVED" else "ARTICLE_REJECTED", articleId, reason.ifBlank { articleTitle })
@@ -338,7 +337,7 @@ class PublisherRepository(
                         "title" to article.title.take(160),
                         "category" to article.category,
                         "coverImageUrl" to article.coverImageUrl,
-                        "createdAt" to Timestamp.now()
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
                 }
             ).await()
@@ -384,7 +383,7 @@ class PublisherRepository(
                 "imageUrl" to url,
                 "category" to category.ifBlank { "Editorial" },
                 "status" to "PUBLISHED",
-                "createdAt" to Timestamp.now()
+                "createdAt" to FieldValue.serverTimestamp()
             )
         ).await()
         url
@@ -411,7 +410,7 @@ class PublisherRepository(
                 "category" to category.ifBlank { "Highlights" },
                 "status" to "PUBLISHED",
                 "viewsCount" to 0L,
-                "createdAt" to Timestamp.now()
+                "createdAt" to FieldValue.serverTimestamp()
             )
         ).await()
     }
@@ -425,7 +424,7 @@ class PublisherRepository(
                     "action" to action,
                     "entityId" to entityId,
                     "details" to details.take(400),
-                    "createdAt" to Timestamp.now()
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
         }

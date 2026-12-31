@@ -283,13 +283,18 @@ fun AuthScreen(
                 scope.launch {
                     val res = registerWithEmailAccount(nameTrim, emailTrim, regPassword)
                     actionLoading = false
-                    val user = res.getOrNull()
-                    if (user != null) {
+                    val regResult = res.getOrNull()
+                    if (regResult != null) {
                         regPassword = ""
                         regConfirmPassword = ""
-                        verifyEmailAddress = user.email ?: emailTrim
-                        successMessage = "Account created! A verification link has been sent to $verifyEmailAddress."
-                        resendCooldown = 30
+                        verifyEmailAddress = regResult.user.email ?: emailTrim
+                        if (regResult.verificationSent) {
+                            successMessage = "Account created! A verification link has been sent to $verifyEmailAddress. Check your inbox and Spam/Junk folder."
+                            resendCooldown = 30
+                        } else {
+                            errorMessage = "Account created, but the verification link could not be sent: ${regResult.verificationError ?: "Please try again."}. Tap \"Resend Verification Email\" below."
+                            resendCooldown = 0
+                        }
                         mode = AuthViewMode.VERIFY_EMAIL
                     } else {
                         errorMessage = res.exceptionOrNull()?.message ?: "Registration failed."
@@ -746,7 +751,7 @@ fun AuthScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
-                                        text = "We sent a verification link to ${verifyEmailAddress.ifBlank { Firebase.auth.currentUser?.email.orEmpty() }}. Open the link in your inbox, then tap below to enter SG Football.",
+                                        text = "We sent a verification link to ${verifyEmailAddress.ifBlank { Firebase.auth.currentUser?.email.orEmpty() }}. Open the link in your inbox (or Spam/Junk folder), then tap below to enter SG Football.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SgTextSecondary,
                                         textAlign = TextAlign.Center,
@@ -799,7 +804,7 @@ fun AuthScreen(
                                                 val res = resendEmailVerification()
                                                 actionLoading = false
                                                 if (res.isSuccess) {
-                                                    successMessage = "Verification link sent again! Please check your inbox."
+                                                    successMessage = "Verification link sent again! Check your inbox and Spam/Junk folder."
                                                     resendCooldown = 30
                                                 } else {
                                                     errorMessage = res.exceptionOrNull()?.message ?: "Failed to resend link."

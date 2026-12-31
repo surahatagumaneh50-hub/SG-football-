@@ -60,7 +60,10 @@ function getYouTubeEmbedUrl(url) {
       return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}?rel=0` : "";
     }
     if (host === "youtube.com" || host === "m.youtube.com") {
-      if (u.pathname.startsWith("/embed/")) return safe;
+      if (u.pathname.startsWith("/embed/")) {
+        const id = u.pathname.split("/embed/")[1]?.split("/")[0];
+        return id && /^[a-zA-Z0-9_-]{6,20}$/.test(id) ? `https://www.youtube.com/embed/${encodeURIComponent(id)}?rel=0` : "";
+      }
       if (u.pathname.startsWith("/live/")) {
         const id = u.pathname.split("/live/")[1]?.split("/")[0];
         return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}?rel=0` : "";

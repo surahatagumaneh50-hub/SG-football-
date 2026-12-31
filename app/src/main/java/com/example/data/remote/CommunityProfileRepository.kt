@@ -35,10 +35,10 @@ class CommunityProfileRepository(
     }
 
     fun observePublicProfilesDirectory(): Flow<List<PublicProfileDoc>> = callbackFlow {
-        val reg = profiles.limit(100).addSnapshotListener { snap, _ ->
+        val reg = profiles.whereEqualTo("isPublicProfile", true).limit(100).addSnapshotListener { snap, _ ->
             val list = snap?.documents.orEmpty().mapNotNull { doc ->
                 doc.toObject(PublicProfileDoc::class.java)?.copy(id = doc.id, userId = doc.id)
-            }.filter { it.isPublicProfile }
+            }
             trySend(list)
         }
         awaitClose { reg.remove() }
@@ -107,8 +107,6 @@ class CommunityProfileRepository(
             "showPredictions" to profile.showPredictions,
             "showFantasy" to profile.showFantasy,
             "showAchievements" to profile.showAchievements,
-            "level" to profile.level.coerceIn(1L, 20L),
-            "xp" to profile.xp.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp()
         )
         profiles.document(uid).set(payload, SetOptions.merge()).await()
@@ -138,7 +136,7 @@ class CommunityProfileRepository(
             "targetUserId" to targetUid,
             "targetDisplayName" to targetName.take(80),
             "targetPhotoUrl" to targetPhoto.take(600),
-            "createdAt" to Timestamp.now()
+            "createdAt" to FieldValue.serverTimestamp()
         )
         follows.document(docId).set(payload).await()
         // Best-effort counter update on own profile
@@ -161,7 +159,7 @@ class CommunityProfileRepository(
                 "blockerUserId" to blockerUid,
                 "blockedUserId" to blockedUid,
                 "blockedDisplayName" to blockedName.take(80),
-                "createdAt" to Timestamp.now()
+                "createdAt" to FieldValue.serverTimestamp()
             )
         ).await()
         // Remove any existing follow relationship
@@ -188,8 +186,8 @@ class CommunityProfileRepository(
                 "targetId" to targetId.take(128),
                 "reason" to cleanReason,
                 "status" to "OPEN",
-                "createdAt" to Timestamp.now(),
-                "updatedAt" to Timestamp.now()
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
     }

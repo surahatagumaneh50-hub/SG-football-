@@ -42,11 +42,19 @@ fun AdminTeamOwnershipSection(
     ownerships: List<TeamOwnershipDoc>,
     searchQuery: String,
     onSetDisputeStatus: (teamId: String, teamName: String, status: String, notes: String) -> Unit,
-    onOpenTeam: (teamId: String, teamName: String) -> Unit
+    onOpenTeam: (teamId: String, teamName: String) -> Unit,
+    onManageTeam: (GlobalTeamDoc) -> Unit = {}
 ) {
     val q = searchQuery.trim().lowercase()
-    val filtered = ownerships.filter {
-        q.isBlank() || it.teamName.lowercase().contains(q) || it.ownerName.lowercase().contains(q) || it.ownerEmail.lowercase().contains(q)
+    val ownershipByTeam = ownerships.associateBy { it.teamId }
+    val filteredTeams = globalTeams.filter { t ->
+        val own = ownershipByTeam[t.id]
+        q.isBlank() ||
+            t.name.lowercase().contains(q) ||
+            t.shortName.lowercase().contains(q) ||
+            t.country.lowercase().contains(q) ||
+            own?.ownerName?.lowercase()?.contains(q) == true ||
+            own?.ownerEmail?.lowercase()?.contains(q) == true
     }
 
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -56,45 +64,65 @@ fun AdminTeamOwnershipSection(
                 subtitle = "${globalTeams.size} global teams · ${ownerships.size} tracked ownership records"
             )
         }
-        if (filtered.isEmpty()) {
+        if (filteredTeams.isEmpty()) {
             item {
                 AdminCard {
-                    Text("No explicit ownership disputes or transfer records yet. Showing ${globalTeams.size} global teams from central registry.", color = SgTextSecondary)
-                }
-            }
-            items(globalTeams.take(25), key = { it.id }) { t ->
-                AdminCard {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(t.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgTextMain)
-                            Text("Owner: ${t.ownerId.take(10)}… · ${t.managerUids.size} managers · ${t.registrationPolicy}", style = MaterialTheme.typography.labelSmall, color = SgSecondaryBlue)
-                        }
-                        TextButton(onClick = { onOpenTeam(t.id, t.name) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open") }
-                    }
+                    Text(
+                        if (q.isBlank()) "No global teams registered yet. Add a team in Global Teams or any tournament and it will appear here automatically."
+                        else "No teams match \"$searchQuery\".",
+                        color = SgTextSecondary
+                    )
                 }
             }
         } else {
-            items(filtered, key = { it.teamId }) { o ->
+            items(filteredTeams, key = { it.id }) { t ->
+                val o = ownershipByTeam[t.id]
+                val disputeStatus = o?.disputeStatus?.ifBlank { "NONE" } ?: "NONE"
                 AdminCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(o.teamName.ifBlank { o.teamId }, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgTextMain)
-                            Text("Owner: ${o.ownerName.ifBlank { o.ownerUid.take(10) }} · ${o.ownerEmail}", style = MaterialTheme.typography.bodySmall, color = SgSecondaryBlue)
-                            if (o.disputeNotes.isNotBlank()) Text(o.disputeNotes, style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
+                            Text("${t.name} (${t.shortName})", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SgTextMain)
+                            Text(
+                                "Owner: ${o?.ownerName?.ifBlank { t.managerName.ifBlank { t.ownerId.take(10) } } ?: t.managerName.ifBlank { t.ownerId.take(10) }} · ${t.managerUids.size.coerceAtLeast(1)} managers · ${t.status}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SgSecondaryBlue
+                            )
+                            Text(
+                                "${t.country.ifBlank { "Global" }} · Policy: ${t.registrationPolicy}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SgTextSecondary
+                            )
+                            if (!o?.disputeNotes.isNullOrBlank()) {
+                                Text(o!!.disputeNotes, style = MaterialTheme.typography.labelSmall, color = SgWarningYellow)
+                            }
                         }
                         AdminStatusPill(
-                            o.disputeStatus,
-                            when (o.disputeStatus) { "RESOLVED", "NONE" -> SgSuccessGreen; else -> SgWarningYellow }
+                            disputeStatus,
+                            when (disputeStatus) {
+                                "RESOLVED", "NONE" -> SgSuccessGreen
+                                else -> SgWarningYellow
+                            }
                         )
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (o.disputeStatus == "UNDER_REVIEW") {
-                            Button(onClick = { onSetDisputeStatus(o.teamId, o.teamName, "RESOLVED", "Resolved by Super Admin") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Mark Resolved") }
-                        } else {
-                            OutlinedButton(onClick = { onSetDisputeStatus(o.teamId, o.teamName, "UNDER_REVIEW", "Flagged for ownership review") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Flag Dispute") }
+                        Button(onClick = { onManageTeam(t) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Manage")
                         }
-                        TextButton(onClick = { onOpenTeam(o.teamId, o.teamName) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open Team") }
+                        if (disputeStatus == "UNDER_REVIEW") {
+                            OutlinedButton(
+                                onClick = { onSetDisputeStatus(t.id, t.name, "RESOLVED", "Resolved by Super Admin") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) { Text("Resolve") }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onSetDisputeStatus(t.id, t.name, "UNDER_REVIEW", "Flagged for ownership review") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) { Text("Flag") }
+                        }
+                        TextButton(onClick = { onOpenTeam(t.id, t.name) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Profile")
+                        }
                     }
                 }
             }

@@ -547,14 +547,34 @@ export function openAuthModal() {
     const email = content.querySelector("#auth-email").value.trim();
     const pass = content.querySelector("#auth-pass").value;
     if (!email || !pass) return toast("Enter email & password.");
-    try { await state.fb.authMod.signInWithEmailAndPassword(state.fb.auth, email, pass); modal.classList.add("hidden"); }
+    try {
+      const cred = await state.fb.authMod.signInWithEmailAndPassword(state.fb.auth, email, pass);
+      modal.classList.add("hidden");
+      if (cred?.user && !cred.user.emailVerified && typeof state.fb.authMod.sendEmailVerification === "function") {
+        toast("Please verify your email address (check your inbox & Spam folder).");
+      }
+    }
     catch (err) { toast(err.message || "Sign-in failed."); }
   };
   content.querySelector("#btn-email-signup").onclick = async () => {
     const email = content.querySelector("#auth-email").value.trim();
     const pass = content.querySelector("#auth-pass").value;
     if (!email || pass.length < 6) return toast("Enter valid email & 6+ char password.");
-    try { await state.fb.authMod.createUserWithEmailAndPassword(state.fb.auth, email, pass); modal.classList.add("hidden"); toast("Account created!"); }
+    try {
+      const cred = await state.fb.authMod.createUserWithEmailAndPassword(state.fb.auth, email, pass);
+      if (cred?.user && typeof state.fb.authMod.sendEmailVerification === "function") {
+        try {
+          state.fb.auth.useDeviceLanguage?.();
+          await state.fb.authMod.sendEmailVerification(cred.user);
+          toast(`Account created! Verification link sent to ${email}. Check inbox & Spam folder.`);
+        } catch (vErr) {
+          toast(`Account created, but verification email failed: ${vErr?.message || "try again later."}`);
+        }
+      } else {
+        toast("Account created!");
+      }
+      modal.classList.add("hidden");
+    }
     catch (err) { toast(err.message || "Registration failed."); }
   };
 }

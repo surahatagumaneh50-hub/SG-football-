@@ -230,7 +230,7 @@ fun formatFirebaseAuthError(error: Throwable): String {
         is FirebaseAuthInvalidUserException -> "No account found with this email address, or the account has been disabled."
         is FirebaseAuthException -> when (error.errorCode) {
             "ERROR_OPERATION_NOT_ALLOWED" -> "Email/Password sign-in is disabled for this Firebase project. Tap \"Continue with Google\" above to sign in immediately, or enable Email/Password in Firebase Console → Authentication → Sign-in method."
-            "ERROR_TOO_MANY_REQUESTS" -> "Too many attempts. Please wait a moment and try again."
+            "ERROR_TOO_MANY_REQUESTS" -> "Too many requests right now. Please wait a couple of minutes before trying again."
             "ERROR_NETWORK_REQUEST_FAILED" -> "Network error. Please check your internet connection."
             "ERROR_USER_DISABLED" -> "This account has been disabled. Contact SG Football support."
             else -> error.localizedMessage ?: "Authentication failed. Please try again."
@@ -238,6 +238,12 @@ fun formatFirebaseAuthError(error: Throwable): String {
         else -> error.localizedMessage ?: "Authentication failed. Please try again."
     }
 }
+
+data class EmailRegistrationResult(
+    val user: FirebaseUser,
+    val verificationSent: Boolean,
+    val verificationError: String? = null
+)
 
 suspend fun signInWithEmailAccount(email: String, password: String): Result<FirebaseUser> {
     val cleanEmail = email.trim()
@@ -263,7 +269,7 @@ suspend fun registerWithEmailAccount(
     fullName: String,
     email: String,
     password: String
-): Result<FirebaseUser> {
+): Result<EmailRegistrationResult> {
     val cleanName = fullName.trim()
     val cleanEmail = email.trim()
     if (cleanName.length < 2) {
@@ -286,14 +292,19 @@ suspend fun registerWithEmailAccount(
         } catch (e: Exception) {
             Log.w("Auth", "Could not update Firebase displayName: ${e.message}")
         }
+        var sent = false
+        var sendError: String? = null
         try {
+            Firebase.auth.useAppLanguage()
             user.sendEmailVerification().await()
+            sent = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w("Auth", "Could not send verification email immediately: ${e.message}")
+            sendError = formatFirebaseAuthError(e)
+            Log.w("Auth", "Could not send verification email immediately: ${e.message}", e)
         }
-        Result.success(user)
+        Result.success(EmailRegistrationResult(user = user, verificationSent = sent, verificationError = sendError))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -306,12 +317,13 @@ suspend fun resendEmailVerification(): Result<Unit> {
     val user = Firebase.auth.currentUser
         ?: return Result.failure(IllegalStateException("Please sign in first to resend the verification email."))
     return try {
+        Firebase.auth.useAppLanguage()
         user.sendEmailVerification().await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w("Auth", "Resend verification failed: ${e.message}")
+        Log.w("Auth", "Resend verification failed: ${e.message}", e)
         Result.failure(IllegalStateException(formatFirebaseAuthError(e)))
     }
 }

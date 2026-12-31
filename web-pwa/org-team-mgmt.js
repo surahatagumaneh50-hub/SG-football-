@@ -84,47 +84,59 @@ export async function renderAdminTeamOwnershipSection(container) {
   container.innerHTML = `<div class="card muted">Loading team ownership &amp; disputes…</div>`;
   try {
     const [teamsSnap, ownSnap] = await Promise.all([
-      fsMod.getDocs(fsMod.query(fsMod.collection(db, "teams"), fsMod.limit(50))),
-      fsMod.getDocs(fsMod.query(fsMod.collection(db, "teamOwnerships"), fsMod.limit(50))).catch(() => ({ docs: [] }))
+      fsMod.getDocs(fsMod.collection(db, "teams")),
+      fsMod.getDocs(fsMod.collection(db, "teamOwnerships")).catch(() => ({ docs: [] }))
     ]);
     const ownerships = ownSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-    const teams = teamsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    const ownByTeam = new Map(ownerships.map((o) => [o.teamId || o.id, o]));
+    const teams = teamsSnap.docs
+      .map((doc) => ({ id: doc.id, ...doc.data() }))
+      .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+    state.teams = teams;
     container.innerHTML = `
       <div class="card" style="margin-bottom:12px;">
         <h3 style="margin:0 0 4px;">Team Ownership &amp; Disputes</h3>
-        <div class="muted" style="font-size:12px;">${teams.length} global teams · ${ownerships.length} ownership audit records</div>
+        <div class="muted" style="font-size:12px;">${teams.length} global teams synced · ${ownerships.length} ownership audit records</div>
       </div>
-      ${ownerships.length ? ownerships.map((o) => `
+      ${teams.length ? teams.map((t) => {
+        const o = ownByTeam.get(t.id);
+        const disputeStatus = o?.disputeStatus || "NONE";
+        const ownerLabel = o?.ownerName || t.managerName || String(t.ownerId || "").slice(0, 10) || "—";
+        const mgrCount = Array.isArray(t.managerUids) ? Math.max(1, t.managerUids.length) : 1;
+        return `
         <div class="card" style="margin-bottom:8px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <div>
-              <strong>${esc(o.teamName || o.id)}</strong>
-              <div class="muted" style="font-size:12px;">Owner: ${esc(o.ownerName || o.ownerUid || "—")} · ${esc(o.ownerEmail || "")}</div>
-              ${o.disputeNotes ? `<div style="font-size:12px;color:#cbd5e1;margin-top:4px;">${esc(o.disputeNotes)}</div>` : ""}
+              <strong>${esc(t.name || t.id)} (${esc(t.shortName || "TFC")})</strong>
+              <div class="muted" style="font-size:12px;">Owner: ${esc(ownerLabel)} · ${mgrCount} managers · ${esc(t.status || "ACTIVE")}</div>
+              <div class="muted" style="font-size:11px;">${esc(t.country || "Global")} · Policy: ${esc(t.registrationPolicy || "APPROVAL_REQUIRED")}</div>
+              ${o?.disputeNotes ? `<div style="font-size:12px;color:#fbbf24;margin-top:4px;">${esc(o.disputeNotes)}</div>` : ""}
             </div>
-            <span class="pill">${esc(o.disputeStatus || "NONE")}</span>
+            <span class="pill">${esc(disputeStatus)}</span>
           </div>
           <div style="display:flex;gap:8px;margin-top:8px;">
-            <button type="button" class="btn-small-outline" data-dispute-id="${esc(o.id)}" data-dispute-next="${o.disputeStatus === "UNDER_REVIEW" ? "RESOLVED" : "UNDER_REVIEW"}">
-              ${o.disputeStatus === "UNDER_REVIEW" ? "Mark Resolved" : "Flag Dispute"}
+            <button type="button" class="btn-small-outline" data-dispute-id="${esc(t.id)}" data-dispute-name="${esc(t.name || t.id)}" data-dispute-owner="${esc(t.ownerId || "")}" data-dispute-next="${disputeStatus === "UNDER_REVIEW" ? "RESOLVED" : "UNDER_REVIEW"}">
+              ${disputeStatus === "UNDER_REVIEW" ? "Mark Resolved" : "Flag Dispute"}
             </button>
           </div>
         </div>
-      `).join("") : teams.slice(0, 20).map((t) => `
-        <div class="card" style="margin-bottom:8px;">
-          <strong>${esc(t.name)}</strong>
-          <div class="muted" style="font-size:12px;">Owner: ${esc(String(t.ownerId || "").slice(0, 10))}… · Policy: ${esc(t.registrationPolicy || "APPROVAL_REQUIRED")}</div>
-        </div>
-      `).join("")}
+      `;
+      }).join("") : `<div class="card muted">No global teams registered yet. Add a team in Global Teams and it will appear here automatically.</div>`}
     `;
     container.querySelectorAll("[data-dispute-id]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const id = btn.getAttribute("data-dispute-id");
+        const teamName = btn.getAttribute("data-dispute-name") || id;
+        const ownerUid = btn.getAttribute("data-dispute-owner") || state.user.uid;
         const next = btn.getAttribute("data-dispute-next");
-        await fsMod.updateDoc(fsMod.doc(db, "teamOwnerships", id), {
+        await fsMod.setDoc(fsMod.doc(db, "teamOwnerships", id), {
+          teamId: id,
+          teamName: teamName.slice(0, 80),
+          ownerUid,
           disputeStatus: next,
+          disputeNotes: next === "RESOLVED" ? "Resolved by Super Admin" : "Flagged for ownership review",
           updatedAt: fsMod.serverTimestamp()
-        });
+        }, { merge: true });
         await appendActivityLog({ action: "TEAM_DISPUTE_UPDATED", targetType: "TEAM", targetId: id, teamId: id, summary: `Set dispute status to ${next}` });
         toast(`Ownership dispute marked ${next}`);
         renderAdminTeamOwnershipSection(container);

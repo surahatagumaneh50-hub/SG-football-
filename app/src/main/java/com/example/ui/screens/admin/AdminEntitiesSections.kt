@@ -301,19 +301,60 @@ fun AdminCompetitionsSection(
 @Composable
 fun AdminTeamsSection(
     teams: List<TournamentTeamDoc>,
+    globalTeams: List<com.example.data.model.GlobalTeamDoc> = emptyList(),
     onAddTeam: (String, String, String, String, String, String, String) -> Unit,
-    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> }
+    onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
+    onManageTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> }
 ) {
     var name by remember { mutableStateOf("") }
     var shortName by remember { mutableStateOf("") }
     var group by remember { mutableStateOf("A") }
     var coach by remember { mutableStateOf("") }
     var stadium by remember { mutableStateOf("") }
+    val registeredNames = remember(teams) { teams.map { it.name.lowercase() }.toSet() }
+    val availableGlobal = remember(globalTeams, registeredNames) {
+        globalTeams.filter { it.isActive && it.name.lowercase() !in registeredNames }
+    }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { AdminSectionHeader("Team Management", "Register clubs, coaches, stadiums & group assignments") }
+        item { AdminSectionHeader("Team Management", "Connected to global registry · ${globalTeams.size} global teams · ${teams.size} in tournament") }
+        if (availableGlobal.isNotEmpty()) {
+            item {
+                AdminCard {
+                    Text("Quick-Add from Global Teams", style = MaterialTheme.typography.titleSmall, color = SgPrimaryBlue)
+                    Spacer(Modifier.height(6.dp))
+                    availableGlobal.take(8).forEach { gt ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${gt.name} (${gt.shortName})", style = MaterialTheme.typography.bodyMedium, color = SgTextMain)
+                                Text(gt.country.ifBlank { "Global" }, style = MaterialTheme.typography.labelSmall, color = SgTextSecondary)
+                            }
+                            TextButton(
+                                onClick = {
+                                    onAddTeam(
+                                        gt.name,
+                                        gt.shortName,
+                                        gt.country.ifBlank { "International" },
+                                        group,
+                                        gt.managerName,
+                                        gt.stadium,
+                                        gt.primaryColorHex.ifBlank { "#00A8FF" }
+                                    )
+                                }
+                            ) { Text("+ Add") }
+                        }
+                    }
+                }
+            }
+        }
         item {
             AdminCard {
+                Text("Or Register New Global + Tournament Team", style = MaterialTheme.typography.labelMedium, color = SgSecondaryBlue)
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Team Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -326,7 +367,7 @@ fun AdminTeamsSection(
                     OutlinedTextField(value = stadium, onValueChange = { stadium = it }, label = { Text("Stadium") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { onAddTeam(name, shortName, "International", group, coach, stadium, "#00A8FF"); name = ""; shortName = ""; coach = ""; stadium = "" }, enabled = name.length >= 2 && shortName.length >= 2, modifier = Modifier.fillMaxWidth()) { Text("+ Register Team") }
+                Button(onClick = { onAddTeam(name, shortName, "International", group, coach, stadium, "#00A8FF"); name = ""; shortName = ""; coach = ""; stadium = "" }, enabled = name.length >= 2 && shortName.length >= 2, modifier = Modifier.fillMaxWidth()) { Text("+ Register Team (Global & Tournament)") }
             }
         }
         items(teams, key = { it.id }) { tm ->
@@ -337,8 +378,9 @@ fun AdminTeamsSection(
                         Text("Group ${tm.groupName.ifBlank { "-" }} · Coach: ${tm.coachName.ifBlank { "TBD" }} · ${tm.stadium.ifBlank { "TBD" }}", style = MaterialTheme.typography.bodySmall, color = SgTextSecondary)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onManageTeam(tm.globalTeamId.ifBlank { tm.id }, tm.name) }) { Text("Manage") }
                         TextButton(onClick = { onOpenTeam(tm.globalTeamId.ifBlank { tm.id }, tm.name) }) { Text("Profile") }
-                        AdminStatusPill(if (tm.verified) "VERIFIED" else "DRAFT", SgSuccessGreen)
+                        AdminStatusPill(if (tm.verified) "VERIFIED" else "LINKED", SgSuccessGreen)
                     }
                 }
             }

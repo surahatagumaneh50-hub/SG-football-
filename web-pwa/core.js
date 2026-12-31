@@ -463,3 +463,56 @@ export async function generateFixturesForTournament(tournament, teamList, mode =
   await loadMatchesForTournaments(state.tournaments.slice(0, 12));
   return created;
 }
+
+// --- Central Web PWA Permission Engine (mirrors Android SgPermissionEngine.kt) ---
+export function hasRole(roleId, scope = "PLATFORM") {
+  if (!state.user || !roleId) return false;
+  const target = String(roleId).toUpperCase();
+  const access = state.adminAccess || {};
+  if (scope === "PLATFORM") {
+    return (target === "SUPER_ADMIN" && !!access.isSuperAdmin) ||
+      String(access.role || "").toUpperCase() === target;
+  }
+  return false;
+}
+
+export function hasPermission(permKey) {
+  if (!state.user || !permKey) return false;
+  const access = state.adminAccess || {};
+  if (access.isSuperAdmin) return true;
+  const perms = Array.isArray(access.permissions) ? access.permissions : [];
+  return perms.includes("ALL") || perms.includes(permKey);
+}
+
+export function canManagePlatform(requiredPerm = "") {
+  if (!state.user) return false;
+  const access = state.adminAccess || {};
+  if (access.isSuperAdmin) return true;
+  if (!requiredPerm) return !!access.authorized;
+  return hasPermission(requiredPerm);
+}
+
+export function canManageTeam(team) {
+  if (!state.user || !team) return false;
+  if (hasPermission("MANAGE_TEAMS")) return true;
+  const uid = state.user.uid;
+  return team.ownerId === uid || team.managerUid === uid || (Array.isArray(team.managerUids) && team.managerUids.includes(uid));
+}
+
+export function canManageTournament(tournament) {
+  if (!state.user || !tournament) return false;
+  if (hasPermission("MANAGE_TOURNAMENTS")) return true;
+  const uid = state.user.uid;
+  return tournament.ownerId === uid || (Array.isArray(tournament.memberUids) && tournament.memberUids.includes(uid));
+}
+
+export function canPublishContent(authorUid = "", requiredPerm = "publisher.create_news") {
+  if (!state.user) return false;
+  if (hasPermission("MANAGE_CONTENT") || hasPermission("MANAGE_NEWS")) return true;
+  if (!hasPermission(requiredPerm)) return false;
+  if (requiredPerm === "publisher.edit_own_news" || requiredPerm === "publisher.delete_own_drafts") {
+    return !authorUid || authorUid === state.user.uid;
+  }
+  return true;
+}
+

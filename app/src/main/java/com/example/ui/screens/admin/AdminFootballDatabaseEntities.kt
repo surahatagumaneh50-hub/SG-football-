@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.OpenInNew
@@ -91,7 +92,8 @@ fun AdminTeamsRegistrySection(
     onUploadAsset: (folder: String, entityId: String, uri: Uri, onUrl: (String) -> Unit) -> Unit,
     onSaveTeam: (AdminTeamDraft, onSaved: () -> Unit) -> Unit,
     onSetTeamStatus: (GlobalTeamDoc, String) -> Unit,
-    onOpenTeam: (String, String) -> Unit
+    onOpenTeam: (String, String) -> Unit,
+    onManageTeam: (GlobalTeamDoc) -> Unit = {}
 ) {
     var search by remember { mutableStateOf("") }
     var countryFilter by remember { mutableStateOf("ALL") }
@@ -247,6 +249,9 @@ fun AdminTeamsRegistrySection(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SgTextSecondary
                             )
+                        }
+                        IconButton(onClick = { onManageTeam(team) }) {
+                            Icon(Icons.Default.AdminPanelSettings, contentDescription = "Manage team", tint = SgSuccessGreen)
                         }
                         IconButton(onClick = { onOpenTeam(team.id, team.name) }) {
                             Icon(Icons.Default.OpenInNew, contentDescription = "View team", tint = SgPrimaryBlue)

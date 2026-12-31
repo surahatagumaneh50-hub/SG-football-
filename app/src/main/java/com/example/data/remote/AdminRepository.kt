@@ -60,7 +60,9 @@ class AdminRepository(
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (fs == null && error is CancellationException) throw error
-            handleFirestoreError(fs ?: error as Exception, operation, path)
+            if (auth.currentUser != null) {
+                handleFirestoreError(fs ?: error as Exception, operation, path)
+            }
             throw error
         }
 

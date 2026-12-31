@@ -514,30 +514,74 @@ class SgFootballRepository(
     ): Result<String> {
         val path = "tournaments/${tournament.id}/teams"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             val cleanName = name.trim()
             val cleanShort = shortName.trim().uppercase().take(8)
+            val cleanCountry = country.trim().take(60)
+            val cleanColor = primaryColorHex.take(12).ifBlank { "#00A8FF" }
             require(cleanName.length in 2..80) { "Team name must be 2–80 characters." }
             require(cleanShort.length in 2..8) { "Short code must be 2–8 characters." }
+
+            // Reuse existing global team with matching name to avoid duplicates
+            val existingSnap = runCatching { db.collection("teams").get().await() }.getOrNull()
+            val matchedGlobalId = existingSnap?.documents?.firstOrNull { doc ->
+                val docName = doc.getString("name").orEmpty()
+                docName.equals(cleanName, ignoreCase = true)
+            }?.id
+
             val ref = db.collection("tournaments").document(tournament.id).collection("teams").document()
+            val batch = db.batch()
+            val globalTeamId = if (!matchedGlobalId.isNullOrBlank()) {
+                matchedGlobalId
+            } else {
+                val gRef = db.collection("teams").document()
+                batch.set(
+                    gRef,
+                    mapOf(
+                        "ownerId" to uid,
+                        "managerUid" to uid,
+                        "managerUids" to listOf(uid),
+                        "managerName" to (auth.currentUser?.displayName ?: auth.currentUser?.email ?: "Manager").take(80),
+                        "name" to cleanName,
+                        "shortName" to cleanShort,
+                        "country" to cleanCountry,
+                        "teamType" to "CLUB",
+                        "category" to "SENIOR",
+                        "status" to "ACTIVE",
+                        "verified" to false,
+                        "stadium" to stadium.trim().take(100),
+                        "primaryColorHex" to cleanColor,
+                        "secondaryColorHex" to "#FFFFFF",
+                        "followerUids" to emptyList<String>(),
+                        "followerCount" to 0,
+                        "createdBy" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                gRef.id
+            }
             val payload = mapOf(
                 "ownerId" to tournament.ownerId,
                 "memberUids" to tournament.memberUids,
                 "visibility" to tournament.visibility,
+                "tournamentId" to tournament.id,
+                "globalTeamId" to globalTeamId,
                 "name" to cleanName,
                 "shortName" to cleanShort,
-                "country" to country.trim().take(60),
+                "country" to cleanCountry,
                 "groupName" to groupName.trim().take(16),
                 "coachName" to coachName.trim().take(80),
                 "stadium" to stadium.trim().take(100),
-                "primaryColorHex" to primaryColorHex.take(12).ifBlank { "#00A8FF" },
+                "primaryColorHex" to cleanColor,
                 "secondaryColorHex" to "#FFFFFF",
                 "seed" to seed.coerceIn(0, 128),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            ref.set(payload).await()
-            logAudit(tournament.id, tournament.ownerId, tournament.memberUids, "TEAM_ADDED", "Added team $cleanName ($cleanShort)")
+            batch.set(ref, payload)
+            batch.commit().await()
+            logAudit(tournament.id, tournament.ownerId, tournament.memberUids, "TEAM_ADDED", "Added team $cleanName ($cleanShort) linked to global $globalTeamId")
             Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e

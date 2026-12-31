@@ -119,14 +119,70 @@ service cloud.firestore {
       );
     }
 
+    function hasAdminRole(roles) {
+      return hasActiveAdminProfile() &&
+             get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.role in roles;
+    }
+
+    function hasAnyAdminPerm(perms) {
+      return hasActiveAdminProfile() &&
+             'permissions' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data && (
+               'ALL' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
+               get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions.hasAny(perms)
+             );
+    }
+
+    function isPlatformAdminOrSuper() {
+      return isPlatformSuperAdmin() || hasAdminRole(['PLATFORM_ADMIN']);
+    }
+
+    function isUserManager() {
+      return isPlatformAdminOrSuper() || hasAnyAdminPerm(['MANAGE_USERS', 'SUSPEND_USERS', 'MANAGE_ROLES']);
+    }
+
+    function isContentManager() {
+      return isPlatformAdminOrSuper() ||
+             hasAdminRole(['MEDIA_MANAGER']) ||
+             hasAnyAdminPerm(['MANAGE_CONTENT', 'MANAGE_NEWS', 'MANAGE_BANNERS']);
+    }
+
+    function isMediaAdmin() {
+      return isPlatformAdminOrSuper() ||
+             hasAdminRole(['MEDIA_MANAGER']) ||
+             hasAnyAdminPerm(['MANAGE_MEDIA', 'MANAGE_BANNERS']);
+    }
+
+    function isReportModerator() {
+      return isPlatformAdminOrSuper() ||
+             hasAnyAdminPerm(['REVIEW_REPORTS', 'MODERATE_CONTENT', 'ISSUE_WARNINGS', 'VIEW_SUPPORT', 'RESPOND_SUPPORT']);
+    }
+
+    function isBroadcastManager() {
+      return isPlatformAdminOrSuper() ||
+             hasAnyAdminPerm(['MANAGE_CONTENT', 'MANAGE_USERS']);
+    }
+
+    function isTournamentGovernanceAdmin() {
+      return isPlatformAdminOrSuper() ||
+             hasAdminRole(['TOURNAMENT_OWNER', 'TOURNAMENT_ADMIN', 'COMPETITION_MANAGER', 'MATCH_OPERATOR', 'STATISTICIAN', 'REFEREE']) ||
+             hasAnyAdminPerm(['MANAGE_TOURNAMENTS', 'MANAGE_COMPETITIONS', 'MANAGE_MATCHES', 'LIVE_CONTROL', 'MANAGE_DATA']);
+    }
+
+    function isVerifiedTokenEmail(email) {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             request.auth.token.email == email;
+    }
+
     function hasPlatformPerm(permKey) {
       return isPlatformSuperAdmin() || (
         hasActiveAdminProfile() && (
-          get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.role == 'PLATFORM_ADMIN' ||
-          ('permissions' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data && (
+          'permissions' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data && (
             'ALL' in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions ||
             permKey in get(/databases/$(database)/documents/adminProfiles/$(request.auth.uid)).data.permissions
-          ))
+          )
         )
       );
     }
@@ -158,15 +214,15 @@ service cloud.firestore {
     }
 
     function isPollsManager() {
-      return hasPlatformPerm('MANAGE_POLLS') || hasPlatformPerm('MANAGE_CONTENT') || hasPublisherPerm('publisher.create_news');
+      return isPlatformAdminOrSuper() || hasPlatformPerm('MANAGE_POLLS') || hasPlatformPerm('MANAGE_CONTENT') || hasPublisherPerm('publisher.create_news');
     }
 
     function isFantasyManager() {
-      return hasPlatformPerm('MANAGE_FANTASY') || hasPlatformPerm('MANAGE_TOURNAMENTS');
+      return isPlatformAdminOrSuper() || hasPlatformPerm('MANAGE_FANTASY') || hasPlatformPerm('MANAGE_TOURNAMENTS');
     }
 
     function isXpManager() {
-      return hasPlatformPerm('MANAGE_XP') || isPlatformSuperAdmin();
+      return isPlatformSuperAdmin() || hasPlatformPerm('MANAGE_XP');
     }
 
     function isOptString(data, key, maxLen) {
@@ -785,7 +841,7 @@ service cloud.firestore {
                           get(/databases/$(database)/documents/teamInvitations/$(incoming().inviteId)).data.expiresAt > request.time &&
                           get(/databases/$(database)/documents/teamInvitations/$(incoming().inviteId)).data.role == incoming().role &&
                           (get(/databases/$(database)/documents/teamInvitations/$(incoming().inviteId)).data.inviteeUid == request.auth.uid ||
-                           ('email' in request.auth.token && get(/databases/$(database)/documents/teamInvitations/$(incoming().inviteId)).data.inviteeEmail == request.auth.token.email))) ||
+                           isVerifiedTokenEmail(get(/databases/$(database)/documents/teamInvitations/$(incoming().inviteId)).data.inviteeEmail))) ||
                          isAdmin()
                        );
       allow update: if isSignedIn() && isValidId(memberId) &&
@@ -808,18 +864,18 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(inviteId) && (
         existing().inviterUid == request.auth.uid ||
         existing().inviteeUid == request.auth.uid ||
-        ('email' in request.auth.token && existing().inviteeEmail == request.auth.token.email) ||
+        isVerifiedTokenEmail(existing().inviteeEmail) ||
         isTeamOwnerById(existing().teamId) ||
         hasTeamPerm(existing().teamId, 'MANAGE_INVITATIONS') ||
-        isAdmin()
+        isPlatformAdminOrSuper()
       );
       allow list: if isSignedIn() && (
         resource.data.inviterUid == request.auth.uid ||
         resource.data.inviteeUid == request.auth.uid ||
-        ('email' in request.auth.token && resource.data.inviteeEmail == request.auth.token.email) ||
+        isVerifiedTokenEmail(resource.data.inviteeEmail) ||
         isTeamOwnerById(resource.data.teamId) ||
         hasTeamPerm(resource.data.teamId, 'MANAGE_INVITATIONS') ||
-        isAdmin()
+        isPlatformAdminOrSuper()
       );
       allow create: if isSignedIn() && isValidId(inviteId) &&
                        incoming().inviterUid == request.auth.uid &&
@@ -829,21 +885,21 @@ service cloud.firestore {
                        incoming().expiresAt is timestamp && incoming().expiresAt > request.time && (
                          isTeamOwnerById(incoming().teamId) ||
                          hasTeamPerm(incoming().teamId, 'MANAGE_INVITATIONS') ||
-                         isAdmin()
+                         isPlatformAdminOrSuper()
                        );
       allow update: if isSignedIn() && isValidId(inviteId) &&
                        incoming().teamId == existing().teamId &&
                        incoming().role == existing().role && (
-                         ((existing().inviteeUid == request.auth.uid || ('email' in request.auth.token && existing().inviteeEmail == request.auth.token.email)) &&
+                         ((existing().inviteeUid == request.auth.uid || isVerifiedTokenEmail(existing().inviteeEmail)) &&
                           existing().status == 'PENDING' &&
                           existing().expiresAt > request.time &&
                           incoming().status in ['ACCEPTED', 'REJECTED']) ||
                          ((isTeamOwnerById(existing().teamId) || hasTeamPerm(existing().teamId, 'MANAGE_INVITATIONS')) &&
                           incoming().status in ['REVOKED', 'EXPIRED']) ||
-                         isAdmin()
+                         isPlatformAdminOrSuper()
                        );
       allow delete: if isSignedIn() && isValidId(inviteId) && (
-        isTeamOwnerById(existing().teamId) || isAdmin()
+        isTeamOwnerById(existing().teamId) || isPlatformAdminOrSuper()
       );
     }
 
@@ -1387,7 +1443,7 @@ service cloud.firestore {
                           get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.expiresAt > request.time &&
                           get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.role == incoming().role &&
                           (get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.inviteeUid == request.auth.uid ||
-                           ('email' in request.auth.token && get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.inviteeEmail == request.auth.token.email))) ||
+                           isVerifiedTokenEmail(get(/databases/$(database)/documents/organizationInvitations/$(incoming().inviteId)).data.inviteeEmail))) ||
                          isAdmin()
                        );
       allow update: if isSignedIn() && isValidId(memberId) &&
@@ -1408,15 +1464,15 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(inviteId) && (
         existing().inviterUid == request.auth.uid ||
         existing().inviteeUid == request.auth.uid ||
-        ('email' in request.auth.token && existing().inviteeEmail == request.auth.token.email) ||
+        isVerifiedTokenEmail(existing().inviteeEmail) ||
         get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.ownerId == request.auth.uid ||
-        isAdmin()
+        isPlatformAdminOrSuper()
       );
       allow list: if isSignedIn() && (
         resource.data.inviterUid == request.auth.uid ||
         resource.data.inviteeUid == request.auth.uid ||
-        ('email' in request.auth.token && resource.data.inviteeEmail == request.auth.token.email) ||
-        isAdmin() ||
+        isVerifiedTokenEmail(resource.data.inviteeEmail) ||
+        isPlatformAdminOrSuper() ||
         get(/databases/$(database)/documents/organizations/$(resource.data.organizationId)).data.ownerId == request.auth.uid
       );
       allow create: if isSignedIn() && isValidId(inviteId) &&
@@ -1428,18 +1484,18 @@ service cloud.firestore {
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time && (
                          get(/databases/$(database)/documents/organizations/$(incoming().organizationId)).data.ownerId == request.auth.uid ||
                          request.auth.uid in get(/databases/$(database)/documents/organizations/$(incoming().organizationId)).data.memberUids ||
-                         isAdmin()
+                         isPlatformAdminOrSuper()
                        );
       allow update: if isSignedIn() && isValidId(inviteId) &&
                        incoming().organizationId == existing().organizationId &&
                        incoming().role == existing().role && (
-                         ((existing().inviteeUid == request.auth.uid || ('email' in request.auth.token && existing().inviteeEmail == request.auth.token.email)) &&
+                         ((existing().inviteeUid == request.auth.uid || isVerifiedTokenEmail(existing().inviteeEmail)) &&
                           existing().status == 'PENDING' &&
                           existing().expiresAt > request.time &&
                           incoming().status in ['ACCEPTED', 'REJECTED']) ||
                          (get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.ownerId == request.auth.uid &&
                           incoming().status in ['CANCELLED', 'EXPIRED']) ||
-                         isAdmin()
+                         isPlatformAdminOrSuper()
                        );
       allow delete: if isSignedIn() && isValidId(inviteId) && (
         get(/databases/$(database)/documents/organizations/$(existing().organizationId)).data.ownerId == request.auth.uid ||
@@ -1529,7 +1585,7 @@ service cloud.firestore {
     // --- Global Referees Registry ---
     match /referees/{refId} {
       allow get, list: if isSignedIn();
-      allow create, update: if isAdmin() && isValidId(refId) &&
+      allow create, update: if isTournamentGovernanceAdmin() && isValidId(refId) &&
                                incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 80 &&
                                incoming().status in ['AVAILABLE', 'ASSIGNED', 'UNAVAILABLE'] &&
                                isOptString(incoming(), 'nationality', 60) &&
@@ -1545,7 +1601,7 @@ service cloud.firestore {
     // --- Global Competitions Registry ---
     match /competitions/{compId} {
       allow get, list: if isSignedIn();
-      allow create, update: if isAdmin() && isValidId(compId) &&
+      allow create, update: if isDatabaseManager() && isValidId(compId) &&
                                incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
                                incoming().shortName is string && incoming().shortName.size() >= 2 && incoming().shortName.size() <= 16 &&
                                incoming().status in ['ACTIVE', 'UPCOMING', 'ARCHIVED'] &&
@@ -1561,8 +1617,8 @@ service cloud.firestore {
 
     // --- Platform News & Homepage Banners ---
     match /platformNews/{newsId} {
-      allow get, list: if resource.data.status == 'PUBLISHED' || (isSignedIn() && isAdmin());
-      allow create, update: if isAdmin() && isValidId(newsId) &&
+      allow get, list: if resource.data.status == 'PUBLISHED' || (isSignedIn() && isContentManager());
+      allow create, update: if isContentManager() && isValidId(newsId) &&
                                incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 140 &&
                                isOptString(incoming(), 'summary', 300) &&
                                incoming().content is string && incoming().content.size() >= 2 && incoming().content.size() <= 4000 &&
@@ -1577,8 +1633,8 @@ service cloud.firestore {
 
     // --- Global Media Center (Metadata only; https URLs enforced) ---
     match /platformMedia/{mediaId} {
-      allow get, list: if isSignedIn() && (resource.data.status == 'APPROVED' || isAdmin());
-      allow create: if isAdmin() && isValidId(mediaId) &&
+      allow get, list: if isSignedIn() && (resource.data.status == 'APPROVED' || isMediaAdmin());
+      allow create: if isMediaAdmin() && isValidId(mediaId) &&
                        incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120 &&
                        incoming().mediaType in ['PHOTO', 'VIDEO'] &&
                        incoming().category is string && incoming().category.size() >= 2 && incoming().category.size() <= 40 &&
@@ -1589,11 +1645,11 @@ service cloud.firestore {
                        isOptString(incoming(), 'tournamentId', 128) &&
                        isOptString(incoming(), 'uploaderName', 80) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow update: if isAdmin() && isValidId(mediaId) &&
+      allow update: if isMediaAdmin() && isValidId(mediaId) &&
                        incoming().mediaUrl == existing().mediaUrl &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().status in ['PENDING', 'APPROVED', 'REJECTED'];
-      allow delete: if isAdmin() && isValidId(mediaId);
+      allow delete: if isMediaAdmin() && isValidId(mediaId);
     }
 
     // --- Self-Hosted Platform Ads (Managed by Super Admin & Platform Admin) ---
@@ -1645,7 +1701,7 @@ service cloud.firestore {
 
     // --- Content Reports & Moderation ---
     match /contentReports/{reportId} {
-      allow get, list: if isAdmin();
+      allow get, list: if isReportModerator();
       allow create: if isSignedIn() && isValidId(reportId) &&
                        incoming().reporterUid == request.auth.uid &&
                        incoming().targetType in ['USER', 'TOURNAMENT', 'MATCH', 'NEWS', 'MEDIA', 'COMMENT', 'POLL', 'VIDEO', 'IMAGE', 'ARTICLE', 'FANTASY_TEAM'] &&
@@ -1654,7 +1710,7 @@ service cloud.firestore {
                        incoming().status == 'OPEN' &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow update: if isAdmin() && isValidId(reportId) &&
+      allow update: if isReportModerator() && isValidId(reportId) &&
                        incoming().reporterUid == existing().reporterUid &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().status in ['OPEN', 'REVIEWED', 'RESOLVED', 'DISMISSED'] &&
@@ -1666,7 +1722,7 @@ service cloud.firestore {
     // --- Broadcast Notifications Log ---
     match /broadcastNotifications/{notifId} {
       allow get, list: if isSignedIn();
-      allow create: if isAdmin() && isValidId(notifId) &&
+      allow create: if isBroadcastManager() && isValidId(notifId) &&
                        incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120 &&
                        incoming().body is string && incoming().body.size() >= 2 && incoming().body.size() <= 500 &&
                        incoming().category is string && incoming().category.size() >= 2 && incoming().category.size() <= 40 &&
@@ -1679,7 +1735,7 @@ service cloud.firestore {
 
     // --- Football Data API Configurations (Metadata only; NO secret API keys in Firestore) ---
     match /apiConfigurations/{configId} {
-      allow get, list: if isAdmin();
+      allow get, list: if isPlatformAdminOrSuper() || hasPlatformPerm('MANAGE_API');
       allow create, update: if isPlatformSuperAdmin() && isValidId(configId) &&
                                incoming().providerName is string && incoming().providerName.size() >= 2 && incoming().providerName.size() <= 80 &&
                                incoming().connectionStatus in ['DEMO_MODE', 'CONNECTED', 'DISCONNECTED', 'ERROR'] &&
@@ -1695,7 +1751,7 @@ service cloud.firestore {
     // --- Platform Global Settings ---
     match /platformSettings/{settingId} {
       allow get: if isSignedIn();
-      allow list: if isAdmin();
+      allow list: if isPlatformAdminOrSuper() || hasPlatformPerm('MANAGE_SETTINGS');
       allow create, update: if isPlatformSuperAdmin() && isValidId(settingId) &&
                                incoming().platformName is string && incoming().platformName.size() >= 2 && incoming().platformName.size() <= 60 &&
                                incoming().tagline is string && incoming().tagline.size() >= 2 && incoming().tagline.size() <= 100 &&
@@ -1710,17 +1766,17 @@ service cloud.firestore {
 
     // --- Immutable Global Platform Audit Logs ---
     match /platformAuditLogs/{logId} {
-      allow get, list: if isAdmin();
+      allow get, list: if isPlatformAdminOrSuper() || hasPlatformPerm('VIEW_AUDIT_LOGS');
       allow create: if isSignedIn() && isValidId(logId) &&
                        isValidPlatformAuditLog(incoming()) &&
                        (isAdmin() || incoming().action == 'ADMIN_ACCESS_CHECK');
       allow update, delete: if false;
     }
 
-    // --- User Profiles (Owner-isolated; Super Admin/Admin may list & suspend/reactivate) ---
+    // --- User Profiles (Owner-isolated; User Managers/Super Admin may list & suspend/reactivate) ---
     match /users/{userId} {
-      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
-      allow list: if isAdmin();
+      allow get: if (isOwner(userId) || isUserManager()) && isValidId(userId);
+      allow list: if isUserManager();
       allow create: if isOwner(userId) && isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().userId == request.auth.uid &&
@@ -1790,7 +1846,7 @@ service cloud.firestore {
         (resource.data.visibility == 'PUBLIC' && (!('livePreviewEnabled' in resource.data) || resource.data.livePreviewEnabled == true)) ||
         (isSignedIn() && (canReadSharedDoc(existing()) || isAdmin()))
       );
-      allow list: if (resource.data.visibility == 'PUBLIC' && (!('livePreviewEnabled' in resource.data) || resource.data.livePreviewEnabled == true)) ||
+      allow list: if resource.data.visibility == 'PUBLIC' ||
                      (isSignedIn() && (canReadSharedDoc(resource.data) || isAdmin()));
       allow create: if isSignedIn() && isValidId(tournamentId) &&
                        isValidTournament(incoming()) &&
@@ -2179,38 +2235,74 @@ service cloud.firestore {
                     !('isPublicProfile' in resource.data) ||
                     resource.data.isPublicProfile == true
                   );
-      allow list: if isSignedIn();
-      allow create, update: if (isOwner(userId) || isPlatformSuperAdmin()) && isValidId(userId) &&
-                               incoming().userId == userId &&
-                               isOptString(incoming(), 'username', 40) &&
-                               isOptString(incoming(), 'displayName', 80) &&
-                               isOptString(incoming(), 'fullName', 80) &&
-                               isOptString(incoming(), 'photoUrl', 600) &&
-                               isOptString(incoming(), 'countryId', 128) &&
-                               isOptString(incoming(), 'countryCode', 8) &&
-                               isOptString(incoming(), 'countryName', 60) &&
-                               isOptString(incoming(), 'bio', 400) &&
-                               isOptString(incoming(), 'mainTeamId', 128) &&
-                               isOptString(incoming(), 'mainTeamName', 80) &&
-                               isOptString(incoming(), 'mainPlayerId', 128) &&
-                               isOptString(incoming(), 'mainPlayerName', 80) &&
-                               isOptString(incoming(), 'profileBgId', 40) &&
-                               isOptStringList(incoming(), 'favoriteTeamIds', 50) &&
-                               isOptStringList(incoming(), 'favoritePlayerIds', 80) &&
-                               isOptStringList(incoming(), 'displayedBadgeIds', 20) &&
-                               isOptBool(incoming(), 'isPublicProfile') &&
-                               isOptBool(incoming(), 'showBio') &&
-                               isOptBool(incoming(), 'showFavorites') &&
-                               isOptBool(incoming(), 'showPredictions') &&
-                               isOptBool(incoming(), 'showFantasy') &&
-                               isOptBool(incoming(), 'showAchievements') &&
-                               isOptInt(incoming(), 'level', 1, 20) &&
-                               isOptInt(incoming(), 'xp', 0, 10000000) &&
-                               isOptInt(incoming(), 'followersCount', 0, 10000000) &&
-                               isOptInt(incoming(), 'followingCount', 0, 10000000) &&
-                               isOptInt(incoming(), 'predictionsCount', 0, 100000) &&
-                               isOptInt(incoming(), 'pollsVotedCount', 0, 100000) &&
-                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow list: if isSignedIn() && (
+                     resource.data.isPublicProfile == true ||
+                     resource.data.userId == request.auth.uid ||
+                     isUserManager()
+                   );
+      allow create: if (isOwner(userId) || isPlatformSuperAdmin()) && isValidId(userId) &&
+                       incoming().userId == userId &&
+                       isOptString(incoming(), 'username', 40) &&
+                       isOptString(incoming(), 'displayName', 80) &&
+                       isOptString(incoming(), 'fullName', 80) &&
+                       isOptString(incoming(), 'photoUrl', 600) &&
+                       isOptString(incoming(), 'countryId', 128) &&
+                       isOptString(incoming(), 'countryCode', 8) &&
+                       isOptString(incoming(), 'countryName', 60) &&
+                       isOptString(incoming(), 'bio', 400) &&
+                       isOptString(incoming(), 'mainTeamId', 128) &&
+                       isOptString(incoming(), 'mainTeamName', 80) &&
+                       isOptString(incoming(), 'mainPlayerId', 128) &&
+                       isOptString(incoming(), 'mainPlayerName', 80) &&
+                       isOptString(incoming(), 'profileBgId', 40) &&
+                       isOptStringList(incoming(), 'favoriteTeamIds', 50) &&
+                       isOptStringList(incoming(), 'favoritePlayerIds', 80) &&
+                       isOptStringList(incoming(), 'displayedBadgeIds', 20) &&
+                       isOptBool(incoming(), 'isPublicProfile') &&
+                       isOptBool(incoming(), 'showBio') &&
+                       isOptBool(incoming(), 'showFavorites') &&
+                       isOptBool(incoming(), 'showPredictions') &&
+                       isOptBool(incoming(), 'showFantasy') &&
+                       isOptBool(incoming(), 'showAchievements') &&
+                       (!('level' in incoming()) || incoming().level == 1 || isXpManager()) &&
+                       (!('xp' in incoming()) || incoming().xp == 0 || isXpManager()) &&
+                       (!('followersCount' in incoming()) || incoming().followersCount == 0 || isPlatformSuperAdmin()) &&
+                       (!('followingCount' in incoming()) || incoming().followingCount <= 1 || isPlatformSuperAdmin()) &&
+                       (!('predictionsCount' in incoming()) || incoming().predictionsCount == 0 || isPlatformSuperAdmin()) &&
+                       (!('pollsVotedCount' in incoming()) || incoming().pollsVotedCount == 0 || isPlatformSuperAdmin()) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if (isOwner(userId) || isPlatformSuperAdmin()) && isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       isOptString(incoming(), 'username', 40) &&
+                       isOptString(incoming(), 'displayName', 80) &&
+                       isOptString(incoming(), 'fullName', 80) &&
+                       isOptString(incoming(), 'photoUrl', 600) &&
+                       isOptString(incoming(), 'countryId', 128) &&
+                       isOptString(incoming(), 'countryCode', 8) &&
+                       isOptString(incoming(), 'countryName', 60) &&
+                       isOptString(incoming(), 'bio', 400) &&
+                       isOptString(incoming(), 'mainTeamId', 128) &&
+                       isOptString(incoming(), 'mainTeamName', 80) &&
+                       isOptString(incoming(), 'mainPlayerId', 128) &&
+                       isOptString(incoming(), 'mainPlayerName', 80) &&
+                       isOptString(incoming(), 'profileBgId', 40) &&
+                       isOptStringList(incoming(), 'favoriteTeamIds', 50) &&
+                       isOptStringList(incoming(), 'favoritePlayerIds', 80) &&
+                       isOptStringList(incoming(), 'displayedBadgeIds', 20) &&
+                       isOptBool(incoming(), 'isPublicProfile') &&
+                       isOptBool(incoming(), 'showBio') &&
+                       isOptBool(incoming(), 'showFavorites') &&
+                       isOptBool(incoming(), 'showPredictions') &&
+                       isOptBool(incoming(), 'showFantasy') &&
+                       isOptBool(incoming(), 'showAchievements') &&
+                       (isXpManager() || (!('level' in incoming().diff(existing()).affectedKeys()) && !('xp' in incoming().diff(existing()).affectedKeys()))) &&
+                       (isPlatformSuperAdmin() || (
+                         (!('followersCount' in incoming().diff(existing()).affectedKeys()) || (incoming().followersCount >= 0 && incoming().followersCount <= existing().followersCount + 1)) &&
+                         (!('followingCount' in incoming().diff(existing()).affectedKeys()) || (incoming().followingCount >= 0 && incoming().followingCount <= existing().followingCount + 1)) &&
+                         !('predictionsCount' in incoming().diff(existing()).affectedKeys()) &&
+                         !('pollsVotedCount' in incoming().diff(existing()).affectedKeys())
+                       )) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow delete: if (isOwner(userId) || isPlatformSuperAdmin()) && isValidId(userId);
     }
 
@@ -2265,10 +2357,12 @@ service cloud.firestore {
                         incoming().createdAt == existing().createdAt &&
                         incoming().status in ['DRAFT', 'SCHEDULED', 'PUBLISHED', 'CLOSED', 'ARCHIVED'] &&
                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time) ||
-                       // Voters may ONLY increment totalVotes & optionVotes by +1 alongside creating their pollVotes doc
+                       // Voters may ONLY increment totalVotes & optionVotes by +1 alongside creating their unique pollVotes doc
                        (existing().status == 'PUBLISHED' &&
                         incoming().diff(existing()).affectedKeys().hasOnly(['totalVotes', 'optionVotes', 'updatedAt']) &&
                         incoming().totalVotes == existing().totalVotes + 1 &&
+                        !exists(/databases/$(database)/documents/pollVotes/$(pollId + '_' + request.auth.uid)) &&
+                        existsAfter(/databases/$(database)/documents/pollVotes/$(pollId + '_' + request.auth.uid)) &&
                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time)
                      );
       allow delete: if isPlatformSuperAdmin() || (isPollsManager() && existing().createdBy == request.auth.uid && existing().status == 'DRAFT');
@@ -2345,9 +2439,13 @@ service cloud.firestore {
 
     match /fantasyTeamPlayers/{entryId} {
       allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(entryId) &&
-                               (incoming().userId == request.auth.uid || isFantasyManager()) &&
-                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow create: if isSignedIn() && isValidId(entryId) &&
+                       (incoming().userId == request.auth.uid || isFantasyManager()) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() && isValidId(entryId) &&
+                       (existing().userId == request.auth.uid || isFantasyManager()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow delete: if isSignedIn() && isValidId(entryId) &&
                        (existing().userId == request.auth.uid || isFantasyManager());
     }
@@ -2409,6 +2507,7 @@ service cloud.firestore {
                          'PREDICTION_EXACT', 'POLL_VOTE', 'QUIZ_COMPLETE', 'FANTASY_TEAM_SAVE',
                          'FANTASY_GAMEWEEK', 'NEWS_PUBLISHED', 'PROFILE_COMPLETE', 'ADMIN_ADJUST'
                        ] &&
+                       txId.matches('^' + incoming().userId + '_' + incoming().eventType + '_.*') &&
                        incoming().xpAmount is int && incoming().xpAmount >= 1 && incoming().xpAmount <= 500 &&
                        (incoming().eventType != 'ADMIN_ADJUST' || isXpManager()) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
@@ -2463,9 +2562,11 @@ service cloud.firestore {
                         (incoming().status in ['DRAFT', 'PENDING_REVIEW'] ||
                          hasPublisherPerm('publisher.publish_direct') ||
                          (incoming().status == 'SCHEDULED' && hasPublisherPerm('publisher.schedule_content')))) ||
-                       // Signed-in readers may increment views/bookmarks counters only
+                       // Signed-in readers may ONLY increment views/bookmarks counters by +1/-1
                        (existing().status == 'PUBLISHED' &&
-                        incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'bookmarksCount', 'updatedAt']))
+                        incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'bookmarksCount', 'updatedAt']) &&
+                        (!('viewsCount' in incoming().diff(existing()).affectedKeys()) || (incoming().viewsCount == existing().viewsCount + 1)) &&
+                        (!('bookmarksCount' in incoming().diff(existing()).affectedKeys()) || (incoming().bookmarksCount >= 0 && incoming().bookmarksCount <= existing().bookmarksCount + 1 && incoming().bookmarksCount >= existing().bookmarksCount - 1)))
                      );
       allow delete: if isValidId(articleId) && (
                        isPlatformSuperAdmin() ||
@@ -2503,7 +2604,10 @@ service cloud.firestore {
                        incoming().videoUrl is string && incoming().videoUrl.matches('^https://.*') &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
       allow update: if isSignedIn() && isValidId(videoId) &&
-                       (existing().ownerId == request.auth.uid || hasPublisherPerm('MANAGE_MEDIA') || isPlatformSuperAdmin());
+                       (existing().ownerId == request.auth.uid || hasPublisherPerm('MANAGE_MEDIA') || isPlatformSuperAdmin()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().videoUrl is string && incoming().videoUrl.matches('^https://.*');
       allow delete: if isSignedIn() && isValidId(videoId) &&
                        (existing().ownerId == request.auth.uid || hasPublisherPerm('MANAGE_MEDIA') || isPlatformSuperAdmin());
     }
@@ -2520,7 +2624,10 @@ service cloud.firestore {
                        incoming().imageUrl is string && incoming().imageUrl.matches('^https://.*') &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
       allow update: if isSignedIn() && isValidId(imageId) &&
-                       (existing().ownerId == request.auth.uid || hasPublisherPerm('MANAGE_MEDIA') || isPlatformSuperAdmin());
+                       (existing().ownerId == request.auth.uid || hasPublisherPerm('MANAGE_MEDIA') || isPlatformSuperAdmin()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().imageUrl is string && incoming().imageUrl.matches('^https://.*');
       allow delete: if isSignedIn() && isValidId(imageId) &&
                        (existing().ownerId == request.auth.uid || hasPublisherPerm('MANAGE_MEDIA') || isPlatformSuperAdmin());
     }
@@ -2545,6 +2652,7 @@ service cloud.firestore {
                           hasPublisherPerm('VIEW_ANALYTICS')
                         );
       allow create, update: if isSignedIn() && isValidId(analyticId) &&
+                               (isPlatformSuperAdmin() || hasPublisherPerm('MANAGE_NEWS') || hasPublisherPerm('VIEW_ANALYTICS') || isContentManager()) &&
                                incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow delete: if isPlatformSuperAdmin();
     }

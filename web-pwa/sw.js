@@ -1,4 +1,4 @@
-const CACHE_NAME = "sg-football-pwa-v6";
+const CACHE_NAME = "sg-football-pwa-v7";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -46,7 +46,10 @@ self.addEventListener("fetch", (event) => {
     url.hostname.includes("firebaseio.com") ||
     url.hostname.includes("firebasestorage") ||
     url.hostname.includes("gstatic.com") ||
-    url.pathname.endsWith("firebase-config.js")
+    url.pathname.endsWith("firebase-config.js") ||
+    url.pathname.startsWith("/admin") ||
+    url.pathname.startsWith("/api/") ||
+    url.searchParams.has("token")
   ) {
     return;
   }

@@ -85,7 +85,7 @@ class PollsRepository(
                     "userId" to userId,
                     "optionId" to option.optionId,
                     "optionLabel" to option.label.take(120),
-                    "createdAt" to Timestamp.now()
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
             )
             tx.update(
@@ -138,7 +138,7 @@ class PollsRepository(
             payload["createdByName"] = actorName.take(80)
             payload["optionVotes"] = emptyMap<String, Long>()
             payload["totalVotes"] = 0L
-            payload["createdAt"] = Timestamp.now()
+            payload["createdAt"] = FieldValue.serverTimestamp()
             docRef.set(payload).await()
         } else {
             docRef.update(payload).await()

@@ -267,7 +267,7 @@ fun SgFootballAppRoot() {
                 val uid = currentUser?.uid
                 val provider = resolveAuthProvider(currentUser)
                 val isVerified = currentUser?.isEmailVerified ?: false
-                val sessionKey = uid ?: "guest_demo_session"
+                val sessionKey = uid ?: "guest_session"
                 key(sessionKey) {
                     val vm: SgFootballViewModel = viewModel(
                         key = sessionKey,
@@ -1707,6 +1707,17 @@ private fun SgFootballMainShell(
                                             }
                                         },
                                         onOpenTeam = ::openTeamProfile,
+                                        onManageTeam = { teamId, teamName ->
+                                            val resolved = globalTeams.firstOrNull { teamId.isNotBlank() && it.id == teamId }
+                                                ?: globalTeams.firstOrNull { teamName.isNotBlank() && it.name.equals(teamName, ignoreCase = true) }
+                                            if (resolved != null && teamMgmtViewModel != null) {
+                                                profileViewModel.selectTeam(resolved.id)
+                                                teamMgmtViewModel.openTeamDashboard(resolved, authorizedAdmin != null)
+                                                pushProfileRoute("team_management")
+                                            } else {
+                                                openTeamProfile(teamId, teamName)
+                                            }
+                                        },
                                         onOpenPlayer = ::openPlayerProfile
                                     )
                                 }

@@ -1607,6 +1607,9 @@ function openTeamModal(existing = null) {
         const coverImageUrl = await resolveImageUrl(el, "t-cover-file", "t-cover-url", "teams", `${tid}_cover`);
         await state.fb.fsMod.setDoc(state.fb.fsMod.doc(state.fb.db, "teams", tid), {
           ownerId: existing?.ownerId || state.user.uid,
+          managerUid: existing?.managerUid || state.user.uid,
+          managerUids: Array.isArray(existing?.managerUids) && existing.managerUids.length ? existing.managerUids : [existing?.ownerId || state.user.uid],
+          managerName: existing?.managerName || String(state.user.displayName || state.user.email || "Manager").slice(0, 80),
           name: name.slice(0, 80), shortName: shortName.slice(0, 8),
           teamType: el.querySelector("#t-type").value,
           category: el.querySelector("#t-cat").value,
@@ -1618,6 +1621,9 @@ function openTeamModal(existing = null) {
           logoUrl, coverImageUrl,
           primaryColorHex: existing?.primaryColorHex || "#00A8FF",
           secondaryColorHex: existing?.secondaryColorHex || "#161D29",
+          followerUids: Array.isArray(existing?.followerUids) ? existing.followerUids : [],
+          followerCount: typeof existing?.followerCount === "number" ? existing.followerCount : 0,
+          createdBy: existing?.createdBy || state.user.uid,
           createdAt: existing?.createdAt || state.fb.fsMod.serverTimestamp(),
           updatedAt: state.fb.fsMod.serverTimestamp()
         });

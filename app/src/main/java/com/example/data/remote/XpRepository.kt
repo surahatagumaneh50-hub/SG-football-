@@ -132,7 +132,7 @@ class XpRepository(
                     "entityId" to safeEntity,
                     "xpAmount" to xpAmount.coerceIn(1L, 150L),
                     "description" to description.take(200),
-                    "createdAt" to Timestamp.now()
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
             )
             tx.set(
@@ -200,7 +200,7 @@ class XpRepository(
                         "iconKey" to badge.iconKey,
                         "colorHex" to badge.colorHex,
                         "xpReward" to badge.xpReward,
-                        "earnedAt" to Timestamp.now()
+                        "earnedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
             }

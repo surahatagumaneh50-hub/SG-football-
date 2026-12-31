@@ -116,6 +116,7 @@ fun SuperAdminScreen(
     onRequestSignIn: () -> Unit,
     onDeniedRedirect: () -> Unit = onExitAdmin,
     onOpenTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
+    onManageTeam: (teamId: String, teamName: String) -> Unit = { _, _ -> },
     onOpenPlayer: (playerId: String, playerName: String) -> Unit = { _, _ -> }
 ) {
     BackHandler { onExitAdmin() }
@@ -368,7 +369,13 @@ fun SuperAdminScreen(
                                     onDelete = viewModel::deleteTournament
                                 )
                                 AdminNavSection.COMPETITIONS -> AdminCompetitionsSection(competitions, viewModel::saveCompetition)
-                                AdminNavSection.TEAMS -> AdminTeamsSection(teams, viewModel::addTeam, onOpenTeam)
+                                AdminNavSection.TEAMS -> AdminTeamsSection(
+                                    teams = teams,
+                                    globalTeams = globalTeams,
+                                    onAddTeam = viewModel::addTeam,
+                                    onOpenTeam = onOpenTeam,
+                                    onManageTeam = onManageTeam
+                                )
                                 AdminNavSection.PLAYERS -> AdminPlayersSection(teams, players, viewModel::addPlayer, viewModel::correctPlayerStats, onOpenPlayer)
                                 AdminNavSection.DB_OVERVIEW -> AdminDbOverviewSection(
                                     countries = dbCountries,
@@ -400,7 +407,8 @@ fun SuperAdminScreen(
                                         onUploadAsset = ovm::uploadAsset,
                                         onSaveTeam = { draft, onSaved -> ovm.saveTeam(draft, globalTeams, onSaved) },
                                         onSetTeamStatus = ovm::setTeamStatus,
-                                        onOpenTeam = onOpenTeam
+                                        onOpenTeam = onOpenTeam,
+                                        onManageTeam = { tm -> onManageTeam(tm.id, tm.name) }
                                     )
                                 } ?: Text("Database service unavailable.", color = SgTextSecondary)
                                 AdminNavSection.DB_PLAYERS -> onboardingViewModel?.let { ovm ->
@@ -466,7 +474,8 @@ fun SuperAdminScreen(
                                         ownerships = ownerships,
                                         searchQuery = searchQuery,
                                         onSetDisputeStatus = tmvm::setOwnershipDispute,
-                                        onOpenTeam = onOpenTeam
+                                        onOpenTeam = onOpenTeam,
+                                        onManageTeam = { tm -> onManageTeam(tm.id, tm.name) }
                                     )
                                 } ?: Text("Team management service unavailable.", color = SgTextSecondary)
                                 AdminNavSection.REGISTRATION_REQUESTS -> teamMgmtViewModel?.let { tmvm ->
