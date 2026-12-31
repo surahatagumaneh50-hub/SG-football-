@@ -61,7 +61,10 @@ export const communityState = {
   fantasyComps: [],
   fantasyTeams: [],
   fantasyGameweeks: [],
-  fantasyTab: "dashboard",
+  fantasyPrices: {},
+  fantasyLeagues: [],
+  fantasyTransfers: [],
+  fantasyTab: "home",
   xpData: null,
   xpLeaderboard: [],
   xpTransactions: [],
@@ -100,6 +103,16 @@ export async function loadCommunityData() {
         .catch(() => {}),
       getDocs(query(collection(state.db, "fantasyGameweeks"), limit(40)))
         .then((s) => { communityState.fantasyGameweeks = s.docs.map((d) => ({ id: d.id, ...d.data() })); })
+        .catch(() => {}),
+      getDocs(query(collection(state.db, "fantasyPlayerPrices"), limit(200)))
+        .then((s) => {
+          const map = {};
+          s.docs.forEach((d) => { map[d.id] = { id: d.id, ...d.data() }; });
+          communityState.fantasyPrices = map;
+        })
+        .catch(() => {}),
+      getDocs(query(collection(state.db, "fantasyPrivateLeagues"), limit(50)))
+        .then((s) => { communityState.fantasyLeagues = s.docs.map((d) => ({ id: d.id, ...d.data() })); })
         .catch(() => {}),
       getDocs(query(collection(state.db, "newsArticles"), where("status", "==", "PUBLISHED"), limit(60)))
         .then((s) => { communityState.articles = s.docs.map((d) => ({ id: d.id, ...d.data() })); })
@@ -248,45 +261,95 @@ function renderPollsView() {
 function renderFantasyView() {
   const myTeam = state.user ? communityState.fantasyTeams.find((t) => t.userId === state.user.uid) : null;
   const tab = communityState.fantasyTab;
+  const activeComp = communityState.fantasyComps.find((c) => c.status === "ACTIVE") || communityState.fantasyComps[0] || { id: "global", name: "SG Global Fantasy 2026/27", budget: 100 };
+  const tabs = [
+    ["home", "Home"], ["team", "My Team"], ["gameweeks", "Gameweeks"],
+    ["leagues", "Leagues"], ["leaderboard", "Leaderboard"], ["rules", "Rules"]
+  ];
+  const formations = ["4-3-3", "4-4-2", "4-2-3-1", "3-4-3", "3-5-2", "4-1-4-1", "5-3-2", "5-4-1"];
+  const priceFor = (p) => {
+    const ov = communityState.fantasyPrices[p.id];
+    if (ov && Number(ov.price) >= 3) return Number(ov.price);
+    const pos = String(p.position || "MID").toUpperCase();
+    if (pos === "GK") return 4.5;
+    if (["DEF", "RB", "LB", "CB", "RWB", "LWB"].includes(pos)) return 5.0;
+    if (["FWD", "RW", "LW", "ST", "CF", "SS"].includes(pos)) return 7.5;
+    return 6.5;
+  };
   return `
     <div class="card" style="background:linear-gradient(135deg,#08221B,#0A3248);border-color:rgba(0,210,106,0.45);">
       <h2 style="margin:0;">SG Fantasy Football</h2>
-      <div class="tiny" style="color:#00D26A;margin-top:4px;">Free skill-based game · XP &amp; digital badges only (no gambling)</div>
-      <div class="chip-row" style="margin-top:10px;">
-        ${["dashboard", "team", "leaderboard"].map((t) => `<button type="button" class="chip ${tab === t ? "active" : ""}" data-fan-tab="${t}">${t === "dashboard" ? "Dashboard" : t === "team" ? "My Team" : "Leaderboard"}</button>`).join("")}
+      <div class="tiny" style="color:#00D26A;margin-top:4px;">Virtual credits only · XP &amp; digital badges (no gambling or cash prizes)</div>
+      <div class="chip-row" style="margin-top:10px;flex-wrap:wrap;">
+        ${tabs.map(([k, lbl]) => `<button type="button" class="chip ${tab === k ? "active" : ""}" data-fan-tab="${k}">${lbl}</button>`).join("")}
       </div>
     </div>
-    ${tab === "dashboard" ? `
+    ${tab === "home" || tab === "dashboard" ? `
       <div class="card">
         <div class="row-between">
-          <div><div class="tiny muted">My Fantasy Squad</div><strong>${esc(myTeam?.teamName || "Not created yet")}</strong></div>
+          <div><div class="tiny muted">${esc(activeComp.name)}</div><strong>${esc(myTeam?.teamName || "Not created yet")}</strong></div>
           <div style="text-align:right;"><div class="tiny muted">Points</div><strong style="color:#00D26A;font-size:20px;">${Number(myTeam?.totalPoints || 0)}</strong></div>
         </div>
-        <button type="button" class="btn-primary full-width" style="margin-top:12px;" data-fan-tab="team">${myTeam ? "Manage My XI" : "Build My Fantasy XI"}</button>
+        <div class="tiny muted" style="margin-top:6px;">Last GW: ${Number(myTeam?.weeklyPoints || 0)} pts · Formation: ${esc(myTeam?.formation || "4-3-3")} · Squad: ${(myTeam?.playerIds || []).length}/15</div>
+        <button type="button" class="btn-primary full-width" style="margin-top:12px;" data-fan-tab="team">${myTeam ? "Manage My Squad" : "Build My Fantasy XI"}</button>
       </div>
     ` : tab === "team" ? `
       <div class="card">
         <h3>Squad Builder (${esc(myTeam?.formation || "4-3-3")})</h3>
         <input id="fan-team-name" class="input" placeholder="Fantasy Team Name" value="${esc(myTeam?.teamName || "My SG XI")}" />
         <select id="fan-formation" class="input" style="margin-top:8px;">
-          ${["4-3-3", "4-4-2", "3-5-2", "3-4-3", "4-2-3-1", "5-3-2"].map((f) => `<option ${myTeam?.formation === f ? "selected" : ""}>${f}</option>`).join("")}
+          ${formations.map((f) => `<option ${myTeam?.formation === f ? "selected" : ""}>${f}</option>`).join("")}
         </select>
-        <div class="tiny muted" style="margin:10px 0 6px;">Pick up to 11 players from the real SG Football database:</div>
-        <div class="stack" style="max-height:260px;overflow:auto;gap:6px;">
-          ${(state.players || []).slice(0, 40).map((p) => {
+        <div class="tiny muted" style="margin:10px 0 6px;">Pick up to 15 real SG Football players (Budget: ${Number(activeComp.budget || 100)} cr):</div>
+        <div class="stack" style="max-height:280px;overflow:auto;gap:6px;">
+          ${(state.players || []).slice(0, 60).map((p) => {
             const checked = (myTeam?.playerIds || []).includes(p.id);
+            const pr = priceFor(p);
             return `<label class="row" style="gap:8px;padding:6px 8px;background:rgba(255,255,255,0.03);border-radius:10px;">
-              <input type="checkbox" class="fan-player-cb" value="${esc(p.id)}" data-pname="${esc(p.fullName)}" data-ppos="${esc(p.position || "MID")}" ${checked ? "checked" : ""} />
-              <span>${esc(p.fullName)} <span class="tiny muted">(${esc(p.position || "MID")} · ${esc(p.teamName || "")})</span></span>
+              <input type="checkbox" class="fan-player-cb" value="${esc(p.id)}" data-pname="${esc(p.fullName)}" data-ppos="${esc(p.position || "MID")}" data-pprice="${pr}" ${checked ? "checked" : ""} />
+              <span style="flex:1;">${esc(p.fullName)} <span class="tiny muted">(${esc(p.position || "MID")} · ${esc(p.teamName || "")})</span></span>
+              <span class="tiny" style="color:#FFC928;">${pr} cr</span>
             </label>`;
           }).join("")}
         </div>
         <button type="button" class="btn-primary full-width" style="margin-top:12px;" id="btn-save-fantasy-team">Save Fantasy Team (+25 XP)</button>
       </div>
+    ` : tab === "gameweeks" ? `
+      <div class="card">
+        <h3>Gameweeks (${communityState.fantasyGameweeks.length})</h3>
+        ${communityState.fantasyGameweeks.length === 0 ? `<div class="muted">No Gameweeks scheduled yet.</div>` : communityState.fantasyGameweeks.map((gw) => `
+          <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--border);">
+            <div><strong>GW ${Number(gw.gameweekNumber || 1)} · ${esc(gw.label || "")}</strong><div class="tiny muted">${esc(gw.deadlineLabel || "Admin deadline")}</div></div>
+            <span class="badge">${esc(gw.status || "OPEN")}</span>
+          </div>
+        `).join("")}
+      </div>
+    ` : tab === "leagues" ? `
+      <div class="card">
+        <h3>Private Fantasy Leagues (${communityState.fantasyLeagues.length})</h3>
+        <div class="tiny muted" style="margin-bottom:8px;">Create or join private leagues with secure invite codes inside the Android app or browse active leagues below.</div>
+        ${communityState.fantasyLeagues.length === 0 ? `<div class="muted">No private leagues created yet.</div>` : communityState.fantasyLeagues.map((lg) => `
+          <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--border);">
+            <div><strong>${esc(lg.name)}</strong><div class="tiny muted">Owner: ${esc(lg.ownerName || "Manager")} · ${(lg.memberUids || []).length} members</div></div>
+            <span class="badge">${lg.inviteRevoked ? "CLOSED" : "ACTIVE"}</span>
+          </div>
+        `).join("")}
+      </div>
+    ` : tab === "rules" ? `
+      <div class="card">
+        <h3>Scoring &amp; Fair Play Rules</h3>
+        <div class="tiny" style="color:#00D26A;margin-bottom:8px;">Entertainment-only game using virtual credits. No gambling, betting, deposits, or cash prizes.</div>
+        <div class="tiny muted">• Appearance (&lt;60m): +1 · (60+m): +2</div>
+        <div class="tiny muted">• Goal: GK +10 · DEF +6 · MID +5 · FWD +4</div>
+        <div class="tiny muted">• Assist: +3 · Clean Sheet (GK/DEF): +4 · (MID): +1</div>
+        <div class="tiny muted">• Pen Save: +5 · 3 Saves: +1 · YC: -1 · RC: -3 · OG: -2 · Pen Miss: -2</div>
+        <div class="tiny muted">• Captain earns x2 (Vice-Captain fallback if Captain doesn't play)</div>
+        <div class="tiny muted">• Supported formations: ${formations.join(", ")}</div>
+      </div>
     ` : `
       <div class="card">
         <h3>Global Fantasy Leaderboard</h3>
-        ${communityState.fantasyTeams.length === 0 ? `<div class="muted">No squads ranked yet.</div>` : communityState.fantasyTeams.slice(0, 30).map((t, i) => `
+        ${communityState.fantasyTeams.length === 0 ? `<div class="muted">No squads ranked yet.</div>` : communityState.fantasyTeams.slice(0, 40).map((t, i) => `
           <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--border);">
             <div><strong>#${i + 1} ${esc(t.teamName)}</strong><div class="tiny muted">${esc(t.ownerDisplayName || "Manager")} · ${esc(t.formation || "4-3-3")}</div></div>
             <strong style="color:#00D26A;">${Number(t.totalPoints || 0)} pts</strong>
@@ -491,13 +554,43 @@ export function bindCommunityEvents(rerender) {
     const teamName = document.getElementById("fan-team-name").value.trim() || "My SG XI";
     const formation = document.getElementById("fan-formation").value;
     const playerIds = picked.map((el) => el.value);
-    const { doc, setDoc, serverTimestamp, Timestamp } = await fs();
+    const playerNames = {};
+    const playerPositions = {};
+    let budgetUsed = 0;
+    picked.forEach((el) => {
+      playerNames[el.value] = el.dataset.pname || el.value;
+      playerPositions[el.value] = el.dataset.ppos || "MID";
+      budgetUsed += Number(el.dataset.pprice || 6);
+    });
+    budgetUsed = Math.round(budgetUsed * 10) / 10;
+    if (budgetUsed > 100) return toast(`Over budget: ${budgetUsed}/100 credits.`);
+    const { doc, setDoc, getDoc, serverTimestamp } = await fs();
     const docId = `${state.user.uid}_global`;
-    await setDoc(doc(state.db, "fantasyTeams", docId), {
-      userId: state.user.uid, ownerDisplayName: state.user.displayName || "Manager", competitionId: "global",
-      teamName, formation, playerIds, captainPlayerId: playerIds[0], viceCaptainPlayerId: playerIds[1] || "",
-      totalPoints: 0, weeklyPoints: 0, createdAt: Timestamp.now(), updatedAt: serverTimestamp()
-    }, { merge: true });
+    const ref = doc(state.db, "fantasyTeams", docId);
+    const existing = await getDoc(ref);
+    const payload = {
+      userId: state.user.uid,
+      ownerDisplayName: state.user.displayName || "Manager",
+      competitionId: "global",
+      teamName,
+      formation,
+      playerIds,
+      startingXiIds: playerIds.slice(0, 11),
+      benchOrderIds: playerIds.slice(11),
+      playerNames,
+      playerPositions,
+      budgetUsed,
+      budgetRemaining: Math.round((100 - budgetUsed) * 10) / 10,
+      captainPlayerId: playerIds[0],
+      viceCaptainPlayerId: playerIds[1] || "",
+      updatedAt: serverTimestamp()
+    };
+    if (!existing.exists()) {
+      payload.totalPoints = 0;
+      payload.weeklyPoints = 0;
+      payload.createdAt = serverTimestamp();
+    }
+    await setDoc(ref, payload, { merge: true });
     await awardXpOnce("FANTASY_TEAM_SAVE", "global", 25, `Saved Fantasy squad ${teamName}`);
     await loadCommunityData();
     toast("Fantasy squad saved! +25 XP");

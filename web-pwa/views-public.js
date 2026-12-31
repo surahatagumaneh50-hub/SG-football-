@@ -544,7 +544,7 @@ export function openAuthModal() {
     catch { await authMod.signInWithRedirect(auth, provider); }
   };
   content.querySelector("#btn-email-signin").onclick = async () => {
-    const email = content.querySelector("#auth-email").value.trim();
+    const email = content.querySelector("#auth-email").value.trim().toLowerCase();
     const pass = content.querySelector("#auth-pass").value;
     if (!email || !pass) return toast("Enter email & password.");
     try {
@@ -554,10 +554,17 @@ export function openAuthModal() {
         toast("Please verify your email address (check your inbox & Spam folder).");
       }
     }
-    catch (err) { toast(err.message || "Sign-in failed."); }
+    catch (err) {
+      const code = String(err?.code || "");
+      if (code === "auth/invalid-credential" || code === "auth/invalid-login-credentials" || code === "auth/wrong-password") {
+        toast("Incorrect email or password. If you signed up with Google, use Google Sign-In instead.");
+      } else {
+        toast(err.message || "Sign-in failed.");
+      }
+    }
   };
   content.querySelector("#btn-email-signup").onclick = async () => {
-    const email = content.querySelector("#auth-email").value.trim();
+    const email = content.querySelector("#auth-email").value.trim().toLowerCase();
     const pass = content.querySelector("#auth-pass").value;
     if (!email || pass.length < 6) return toast("Enter valid email & 6+ char password.");
     try {

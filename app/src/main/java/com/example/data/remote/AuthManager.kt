@@ -189,8 +189,13 @@ fun evaluatePasswordStrength(password: String): PasswordStrengthEvaluation {
     return PasswordStrengthEvaluation(level, hasMinLength, hasUppercase, hasLowercase, hasDigit, hasSpecial)
 }
 
+fun normalizeAuthEmail(email: String): String =
+    email.filterNot { it.isISOControl() || it == '\u200B' || it == '\uFEFF' || it == '\u00A0' }
+        .trim()
+        .lowercase()
+
 fun isValidEmailAddress(email: String): Boolean {
-    val clean = email.trim()
+    val clean = normalizeAuthEmail(email)
     return clean.isNotEmpty() && clean.length <= 160 && Patterns.EMAIL_ADDRESS.matcher(clean).matches()
 }
 
@@ -246,7 +251,7 @@ data class EmailRegistrationResult(
 )
 
 suspend fun signInWithEmailAccount(email: String, password: String): Result<FirebaseUser> {
-    val cleanEmail = email.trim()
+    val cleanEmail = normalizeAuthEmail(email)
     if (!isValidEmailAddress(cleanEmail)) {
         return Result.failure(IllegalArgumentException("Please enter a valid email address."))
     }
@@ -271,7 +276,7 @@ suspend fun registerWithEmailAccount(
     password: String
 ): Result<EmailRegistrationResult> {
     val cleanName = fullName.trim()
-    val cleanEmail = email.trim()
+    val cleanEmail = normalizeAuthEmail(email)
     if (cleanName.length < 2) {
         return Result.failure(IllegalArgumentException("Please enter your full name."))
     }
@@ -342,7 +347,7 @@ suspend fun reloadAuthenticatedUser(): Result<FirebaseUser?> {
 }
 
 suspend fun sendPasswordResetLink(email: String): Result<Unit> {
-    val cleanEmail = email.trim()
+    val cleanEmail = normalizeAuthEmail(email)
     if (!isValidEmailAddress(cleanEmail)) {
         return Result.failure(IllegalArgumentException("Please enter a valid registered email address."))
     }

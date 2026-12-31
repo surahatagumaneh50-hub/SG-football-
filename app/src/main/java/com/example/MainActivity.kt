@@ -1355,6 +1355,15 @@ private fun SgFootballMainShell(
                                     val fRules = communityViewModel?.fantasyScoringRules?.collectAsStateWithLifecycle()?.value
                                         ?: com.example.data.model.FantasyScoringRulesDoc()
                                     val fTeams = communityViewModel?.allFantasyTeams?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val fPrices = communityViewModel?.fantasyPlayerPrices?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val fPoints = communityViewModel?.fantasyPlayerPoints?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val fTransfers = communityViewModel?.myFantasyTransfers?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val fLeagues = communityViewModel?.fantasyPrivateLeagues?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val fMembers = communityViewModel?.fantasyLeagueMembers?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val fBadges = communityViewModel?.badgeDefinitions?.collectAsStateWithLifecycle()?.value
+                                        ?: com.example.data.model.DefaultXpSystem.defaultBadges
+                                    val fUserBadges = communityViewModel?.myAchievements?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val fIssuedCode = communityViewModel?.lastIssuedLeagueCode?.collectAsStateWithLifecycle()?.value
                                     com.example.ui.screens.FantasyScreen(
                                         currentUserId = userProfile?.userId.orEmpty(),
                                         competitions = fComps,
@@ -1363,7 +1372,26 @@ private fun SgFootballMainShell(
                                         allTeams = fTeams,
                                         globalPlayers = globalPlayers,
                                         onBack = { currentRoute = "home" },
-                                        onSaveTeam = { team -> communityViewModel?.saveFantasyTeam(team) }
+                                        onSaveTeam = { team -> communityViewModel?.saveFantasyTeam(team) },
+                                        playerPrices = fPrices,
+                                        playerPoints = fPoints,
+                                        myTransfers = fTransfers,
+                                        privateLeagues = fLeagues,
+                                        leagueMembers = fMembers,
+                                        badgeDefinitions = fBadges,
+                                        userAchievements = fUserBadges,
+                                        lastIssuedLeagueCode = fIssuedCode,
+                                        onClearIssuedLeagueCode = { communityViewModel?.clearIssuedLeagueCode() },
+                                        onExecuteTransfer = { team, outId, outName, outPrice, inId, inName, inPrice, inPos, inTeamId, gwNum, isFree, penalty, newUsed, newRem ->
+                                            communityViewModel?.executeFantasyTransfer(team, outId, outName, outPrice, inId, inName, inPrice, inPos, inTeamId, gwNum, isFree, penalty, newUsed, newRem)
+                                        },
+                                        onCancelTransfer = { txId -> communityViewModel?.cancelFantasyTransfer(txId) },
+                                        onCreatePrivateLeague = { name, desc, compId, compName, reqApp ->
+                                            communityViewModel?.createPrivateFantasyLeague(name, desc, compId, compName, reqApp)
+                                        },
+                                        onJoinPrivateLeague = { code, compId -> communityViewModel?.joinPrivateFantasyLeague(code, compId) },
+                                        onRotateLeagueCode = { leagueId, revokeOnly -> communityViewModel?.rotatePrivateLeagueCode(leagueId, revokeOnly) },
+                                        onUpdateLeagueMember = { leagueId, uid, st -> communityViewModel?.updatePrivateLeagueMember(leagueId, uid, st) }
                                     )
                                 }
                                 "publisher" -> {

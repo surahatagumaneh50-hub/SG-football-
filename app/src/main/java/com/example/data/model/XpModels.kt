@@ -178,6 +178,54 @@ object DefaultXpSystem {
             name = "Weekly Champion", iconKey = "flame",
             description = "Topped weekly fan activity with 150+ weekly XP.",
             unlockCondition = "Earn 150+ XP in a week", xpReward = 80L, colorHex = "#FF6B4A"
+        ),
+        AchievementDefinitionDoc(
+            id = FantasyAchievementIds.FIRST_FANTASY_TEAM, badgeId = FantasyAchievementIds.FIRST_FANTASY_TEAM,
+            name = "First Fantasy Team", iconKey = "fantasy",
+            description = "Submitted your first valid SG Fantasy Football squad.",
+            unlockCondition = "Create a Fantasy squad", xpReward = 25L, colorHex = "#00D26A"
+        ),
+        AchievementDefinitionDoc(
+            id = FantasyAchievementIds.FIRST_GW_COMPLETED, badgeId = FantasyAchievementIds.FIRST_GW_COMPLETED,
+            name = "First Gameweek", iconKey = "calendar",
+            description = "Completed your first scored Fantasy Gameweek.",
+            unlockCondition = "Finish 1 scored GW", xpReward = 30L, colorHex = "#38BDF8"
+        ),
+        AchievementDefinitionDoc(
+            id = FantasyAchievementIds.CAPTAIN_SUCCESS, badgeId = FantasyAchievementIds.CAPTAIN_SUCCESS,
+            name = "Captain Genius", iconKey = "star",
+            description = "Your Fantasy Captain scored 10+ base points in a Gameweek.",
+            unlockCondition = "Captain earns 20+ doubled pts", xpReward = 40L, colorHex = "#FFC928"
+        ),
+        AchievementDefinitionDoc(
+            id = FantasyAchievementIds.TOP_10_GW, badgeId = FantasyAchievementIds.TOP_10_GW,
+            name = "Top 10 Gameweek", iconKey = "trophy",
+            description = "Finished inside the Top 10 of a Fantasy Gameweek.",
+            unlockCondition = "Rank #1–#10 in a GW", xpReward = 60L, colorHex = "#00A8FF"
+        ),
+        AchievementDefinitionDoc(
+            id = FantasyAchievementIds.FIVE_CONSECUTIVE_GWS, badgeId = FantasyAchievementIds.FIVE_CONSECUTIVE_GWS,
+            name = "5-Week Streak", iconKey = "flame",
+            description = "Participated in 5 scored Fantasy Gameweeks.",
+            unlockCondition = "Complete 5 GWs", xpReward = 50L, colorHex = "#FF6B4A"
+        ),
+        AchievementDefinitionDoc(
+            id = FantasyAchievementIds.TOP_100_OVERALL, badgeId = FantasyAchievementIds.TOP_100_OVERALL,
+            name = "Top 100 Overall", iconKey = "leaderboard",
+            description = "Ranked inside the Top 100 globally in Fantasy Football.",
+            unlockCondition = "Rank #1–#100 overall", xpReward = 75L, colorHex = "#9B87F5"
+        ),
+        AchievementDefinitionDoc(
+            id = FantasyAchievementIds.FANTASY_CHAMPION, badgeId = FantasyAchievementIds.FANTASY_CHAMPION,
+            name = "Fantasy Champion", iconKey = "trophy",
+            description = "Finished #1 in an official SG Fantasy competition.",
+            unlockCondition = "Win a competition", xpReward = 150L, colorHex = "#FFC928"
+        ),
+        AchievementDefinitionDoc(
+            id = FantasyAchievementIds.PRIVATE_LEAGUE_WINNER, badgeId = FantasyAchievementIds.PRIVATE_LEAGUE_WINNER,
+            name = "League Winner", iconKey = "trophy",
+            description = "Topped a private Fantasy league with friends.",
+            unlockCondition = "Rank #1 in a private league", xpReward = 80L, colorHex = "#00D26A"
         )
     )
 

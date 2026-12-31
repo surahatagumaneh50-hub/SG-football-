@@ -2387,21 +2387,40 @@ service cloud.firestore {
     // =========================================================================
     // MODULE 3: SG FANTASY FOOTBALL (Non-gambling XP & badges entertainment)
     // =========================================================================
+    function isFantasyCompetitionAdmin(compId) {
+      return isFantasyManager() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/fantasyCompetitions/$(compId)) && (
+          get(/databases/$(database)/documents/fantasyCompetitions/$(compId)).data.ownerId == request.auth.uid ||
+          (get(/databases/$(database)/documents/fantasyCompetitions/$(compId)).data.adminUids is list &&
+           request.auth.uid in get(/databases/$(database)/documents/fantasyCompetitions/$(compId)).data.adminUids)
+        )
+      );
+    }
+
     match /fantasyCompetitions/{compId} {
       allow get, list: if isSignedIn();
-      allow create, update: if isFantasyManager() && isValidId(compId) &&
-                               incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
-                               incoming().status in ['DRAFT', 'ACTIVE', 'LOCKED', 'COMPLETED', 'ARCHIVED'] &&
-                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow create: if isFantasyManager() && isValidId(compId) &&
+                       incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                       incoming().status in ['DRAFT', 'UPCOMING', 'REGISTRATION_OPEN', 'ACTIVE', 'LOCKED', 'PAUSED', 'COMPLETED', 'ARCHIVED'] &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if (isFantasyManager() ||
+                        (isSignedIn() && (existing().ownerId == request.auth.uid ||
+                         (existing().adminUids is list && request.auth.uid in existing().adminUids)))) &&
+                       isValidId(compId) &&
+                       incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                       incoming().status in ['DRAFT', 'UPCOMING', 'REGISTRATION_OPEN', 'ACTIVE', 'LOCKED', 'PAUSED', 'COMPLETED', 'ARCHIVED'] &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow delete: if isPlatformSuperAdmin() && isValidId(compId);
     }
 
     match /fantasyGameweeks/{gwId} {
       allow get, list: if isSignedIn();
-      allow create, update: if isFantasyManager() && isValidId(gwId) &&
+      allow create, update: if isSignedIn() && isValidId(gwId) &&
                                incoming().competitionId is string && incoming().competitionId.size() >= 1 &&
+                               isFantasyCompetitionAdmin(incoming().competitionId) &&
                                incoming().gameweekNumber is int && incoming().gameweekNumber >= 1 && incoming().gameweekNumber <= 100 &&
-                               incoming().status in ['UPCOMING', 'OPEN', 'LOCKED', 'SCORING', 'COMPLETED'] &&
+                               incoming().status in ['UPCOMING', 'OPEN', 'LOCKED', 'IN_PROGRESS', 'SCORING', 'CALCULATING', 'COMPLETED', 'CORRECTED'] &&
                                incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow delete: if isPlatformSuperAdmin() && isValidId(gwId);
     }
@@ -2413,12 +2432,20 @@ service cloud.firestore {
       allow delete: if isPlatformSuperAdmin() && isValidId(ruleId);
     }
 
+    match /fantasyPlayerPrices/{playerId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isFantasyManager() && isValidId(playerId) &&
+                               incoming().price is number && incoming().price >= 3.0 && incoming().price <= 20.0 &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isPlatformSuperAdmin() && isValidId(playerId);
+    }
+
     match /fantasyTeams/{teamId} {
       allow get, list: if isSignedIn();
       allow create: if isSignedIn() && isValidId(teamId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().teamName is string && incoming().teamName.size() >= 2 && incoming().teamName.size() <= 40 &&
-                       incoming().formation in ['4-3-3', '4-4-2', '3-5-2', '3-4-3', '4-2-3-1', '5-3-2'] &&
+                       incoming().formation in ['4-3-3', '4-4-2', '3-5-2', '3-4-3', '4-2-3-1', '4-1-4-1', '5-3-2', '5-4-1'] &&
                        incoming().playerIds is list && incoming().playerIds.size() <= 15 &&
                        incoming().totalPoints == 0 &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -2430,8 +2457,9 @@ service cloud.firestore {
                           incoming().totalPoints == existing().totalPoints &&
                           incoming().weeklyPoints == existing().weeklyPoints &&
                           incoming().playerIds is list && incoming().playerIds.size() <= 15 &&
-                          incoming().formation in ['4-3-3', '4-4-2', '3-5-2', '3-4-3', '4-2-3-1', '5-3-2']) ||
-                         isFantasyManager()
+                          incoming().formation in ['4-3-3', '4-4-2', '3-5-2', '3-4-3', '4-2-3-1', '4-1-4-1', '5-3-2', '5-4-1']) ||
+                         isFantasyManager() ||
+                         (existing().competitionId is string && isFantasyCompetitionAdmin(existing().competitionId))
                        );
       allow delete: if isSignedIn() && isValidId(teamId) &&
                        (existing().userId == request.auth.uid || isPlatformSuperAdmin());
@@ -2450,6 +2478,27 @@ service cloud.firestore {
                        (existing().userId == request.auth.uid || isFantasyManager());
     }
 
+    match /fantasyTransfers/{transferId} {
+      allow get: if isSignedIn() && isValidId(transferId) &&
+                    (existing().userId == request.auth.uid || isFantasyManager());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isFantasyManager());
+      allow create: if isSignedIn() && isValidId(transferId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().playerOutId is string && incoming().playerInId is string &&
+                       incoming().playerOutId != incoming().playerInId &&
+                       incoming().status in ['PENDING', 'COMPLETED'] &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() && isValidId(transferId) &&
+                       ((existing().userId == request.auth.uid &&
+                         existing().status == 'PENDING' &&
+                         incoming().status in ['CANCELLED']) ||
+                        isFantasyManager()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isPlatformSuperAdmin() && isValidId(transferId);
+    }
+
     match /fantasyPlayerPoints/{pointId} {
       allow get, list: if isSignedIn();
       allow create, update: if isFantasyManager() && isValidId(pointId) &&
@@ -2457,11 +2506,85 @@ service cloud.firestore {
       allow delete: if isPlatformSuperAdmin() && isValidId(pointId);
     }
 
+    match /fantasyScoringTransactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) &&
+                    (existing().userId == request.auth.uid || isFantasyManager());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isFantasyManager());
+      allow create: if isFantasyManager() && isValidId(txId) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      // Scoring ledger entries are strictly immutable for auditability
+      allow update, delete: if false;
+    }
+
+    match /fantasyPrivateLeagues/{leagueId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(leagueId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 60 &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().inviteCodeHash is string && incoming().inviteCodeHash.size() >= 32 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() && isValidId(leagueId) && (
+                       ((existing().ownerId == request.auth.uid || isFantasyManager()) &&
+                        incoming().ownerId == existing().ownerId &&
+                        incoming().status in ['ACTIVE', 'CLOSED', 'ARCHIVED']) ||
+                       (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                        incoming().memberUids is list && incoming().memberUids.size() <= 100 &&
+                        incoming().memberUids.toSet().difference(existing().memberUids.toSet()).hasOnly([request.auth.uid]) &&
+                        existing().memberUids.toSet().difference(incoming().memberUids.toSet()).hasOnly([request.auth.uid]))
+                     ) &&
+                     incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(leagueId) &&
+                       (existing().ownerId == request.auth.uid || isPlatformSuperAdmin());
+    }
+
+    match /fantasyLeagueMembers/{memberId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(memberId) &&
+                       memberId == (incoming().leagueId + '_' + incoming().userId) &&
+                       (incoming().userId == request.auth.uid || isFantasyManager()) &&
+                       incoming().status in ['PENDING', 'APPROVED'] &&
+                       incoming().joinedAt is timestamp && incoming().joinedAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() && isValidId(memberId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().leagueId == existing().leagueId &&
+                       (isFantasyManager() ||
+                        (exists(/databases/$(database)/documents/fantasyPrivateLeagues/$(existing().leagueId)) &&
+                         get(/databases/$(database)/documents/fantasyPrivateLeagues/$(existing().leagueId)).data.ownerId == request.auth.uid) ||
+                        (existing().userId == request.auth.uid && incoming().status == 'REMOVED')) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(memberId) &&
+                       (existing().userId == request.auth.uid || isPlatformSuperAdmin() ||
+                        (exists(/databases/$(database)/documents/fantasyPrivateLeagues/$(existing().leagueId)) &&
+                         get(/databases/$(database)/documents/fantasyPrivateLeagues/$(existing().leagueId)).data.ownerId == request.auth.uid));
+    }
+
+    match /fantasyGameweekSnapshots/{snapId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(snapId) &&
+                       (isFantasyManager() || incoming().userId == request.auth.uid) &&
+                       incoming().lockedAt is timestamp && incoming().lockedAt <= request.time;
+      // Snapshots are immutable once locked; only Fantasy managers can adjust lockedPoints/autoSubsApplied on recalc
+      allow update: if isFantasyManager() && isValidId(snapId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['autoSubsApplied', 'lockedPoints']);
+      allow delete: if false;
+    }
+
     match /fantasyLeaderboards/{boardId} {
       allow get, list: if isSignedIn();
       allow create, update: if isFantasyManager() && isValidId(boardId) &&
                                incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow delete: if isPlatformSuperAdmin() && isValidId(boardId);
+    }
+
+    match /fantasyAuditLogs/{logId} {
+      allow get, list: if isFantasyManager();
+      allow create: if isFantasyManager() && isValidId(logId) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update, delete: if false;
     }
 
     // =========================================================================

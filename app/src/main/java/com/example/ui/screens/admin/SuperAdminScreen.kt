@@ -536,13 +536,27 @@ fun SuperAdminScreen(
                                     val fComps by cvm.fantasyCompetitions.collectAsStateWithLifecycle()
                                     val fGws by cvm.fantasyGameweeks.collectAsStateWithLifecycle()
                                     val fRules by cvm.fantasyScoringRules.collectAsStateWithLifecycle()
-                                    AdminFantasySection(
+                                    val fTeams by cvm.allFantasyTeams.collectAsStateWithLifecycle()
+                                    val fPrices by cvm.fantasyPlayerPrices.collectAsStateWithLifecycle()
+                                    val fLeagues by cvm.fantasyPrivateLeagues.collectAsStateWithLifecycle()
+                                    val fSnaps by cvm.fantasySnapshots.collectAsStateWithLifecycle()
+                                    val fLogs by cvm.fantasyAuditLogs.collectAsStateWithLifecycle()
+                                    AdminFantasyDashboard(
                                         competitions = fComps,
                                         gameweeks = fGws,
                                         scoringRules = fRules,
+                                        allTeams = fTeams,
+                                        globalPlayers = globalPlayers,
+                                        playerPrices = fPrices,
+                                        privateLeagues = fLeagues,
+                                        snapshots = fSnaps,
+                                        auditLogs = fLogs,
                                         onSaveCompetition = cvm::saveFantasyCompetition,
                                         onSaveGameweek = cvm::saveFantasyGameweek,
-                                        onSaveScoringRules = cvm::saveFantasyScoringRules
+                                        onLockGameweek = cvm::lockFantasyGameweek,
+                                        onSaveScoringRules = cvm::saveFantasyScoringRules,
+                                        onSavePlayerPrice = cvm::saveFantasyPlayerPrice,
+                                        onRevokeLeagueInvite = { leagueId -> cvm.rotatePrivateLeagueCode(leagueId, revokeOnly = true) }
                                     )
                                 }
                                 AdminNavSection.XP_ADMIN -> communityViewModel?.let { cvm ->

@@ -96,6 +96,41 @@ class CommunityViewModel(
         fantasyRepo.observeAllFantasyTeams()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val fantasyPlayerPrices: StateFlow<Map<String, com.example.data.model.FantasyPlayerPriceDoc>> =
+        fantasyRepo.observePlayerPrices()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val fantasyPlayerPoints: StateFlow<List<com.example.data.model.FantasyPlayerPointDoc>> =
+        fantasyRepo.observePlayerPoints()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val myFantasyTransfers: StateFlow<List<com.example.data.model.FantasyTransferDoc>> =
+        fantasyRepo.observeUserTransfers(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val fantasyPrivateLeagues: StateFlow<List<com.example.data.model.FantasyPrivateLeagueDoc>> =
+        fantasyRepo.observePrivateLeagues()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val fantasyLeagueMembers: StateFlow<List<com.example.data.model.FantasyLeagueMemberDoc>> =
+        fantasyRepo.observeLeagueMembers()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val fantasySnapshots: StateFlow<List<com.example.data.model.FantasyGameweekSnapshotDoc>> =
+        fantasyRepo.observeGameweekSnapshots()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val fantasyAuditLogs: StateFlow<List<com.example.data.model.FantasyAuditLogDoc>> =
+        fantasyRepo.observeAuditLogs()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _lastIssuedLeagueCode = MutableStateFlow<String?>(null)
+    val lastIssuedLeagueCode: StateFlow<String?> = _lastIssuedLeagueCode.asStateFlow()
+
+    fun clearIssuedLeagueCode() {
+        _lastIssuedLeagueCode.value = null
+    }
+
     // --- Module 4: XP & Achievements ---
     val xpConfig: StateFlow<XpConfigDoc> =
         xpRepo.observeXpConfig()
@@ -299,7 +334,7 @@ class CommunityViewModel(
 
     fun saveFantasyCompetition(comp: FantasyCompetitionDoc) {
         viewModelScope.launch {
-            fantasyRepo.saveCompetition(comp)
+            fantasyRepo.saveCompetition(comp, actorUid = currentUserId, actorName = currentUserName)
                 .onSuccess { _statusMessage.value = "Fantasy competition saved!" }
                 .onFailure { _statusMessage.value = it.message }
         }
@@ -307,7 +342,7 @@ class CommunityViewModel(
 
     fun saveFantasyGameweek(gw: FantasyGameweekDoc) {
         viewModelScope.launch {
-            fantasyRepo.saveGameweek(gw)
+            fantasyRepo.saveGameweek(gw, actorUid = currentUserId, actorName = currentUserName)
                 .onSuccess { _statusMessage.value = "Gameweek saved!" }
                 .onFailure { _statusMessage.value = it.message }
         }
@@ -315,15 +350,169 @@ class CommunityViewModel(
 
     fun saveFantasyScoringRules(rules: FantasyScoringRulesDoc) {
         viewModelScope.launch {
-            fantasyRepo.saveScoringRules(rules)
+            fantasyRepo.saveScoringRules(rules, actorUid = currentUserId, actorName = currentUserName)
                 .onSuccess { _statusMessage.value = "Scoring rules updated!" }
+                .onFailure { _statusMessage.value = it.message }
+        }
+    }
+
+    fun saveFantasyPlayerPrice(price: com.example.data.model.FantasyPlayerPriceDoc) {
+        viewModelScope.launch {
+            fantasyRepo.savePlayerPrice(price, actorUid = currentUserId, actorName = currentUserName)
+                .onSuccess { _statusMessage.value = "Updated ${price.playerName} to ${price.price} cr" }
+                .onFailure { _statusMessage.value = it.message }
+        }
+    }
+
+    fun lockFantasyGameweek(gw: FantasyGameweekDoc) {
+        viewModelScope.launch {
+            fantasyRepo.lockGameweekWithSnapshots(gw, actorUid = currentUserId, actorName = currentUserName)
+                .onSuccess { n -> _statusMessage.value = "GW ${gw.gameweekNumber} locked with $n squad snapshots!" }
+                .onFailure { _statusMessage.value = it.message }
+        }
+    }
+
+    fun executeFantasyTransfer(
+        team: FantasyTeamDoc,
+        playerOutId: String,
+        playerOutName: String,
+        playerOutPrice: Double,
+        playerInId: String,
+        playerInName: String,
+        playerInPrice: Double,
+        playerInPosition: String,
+        playerInTeamId: String,
+        gameweekNumber: Long,
+        wasFreeTransfer: Boolean,
+        pointPenalty: Long,
+        newBudgetUsed: Double,
+        newBudgetRemaining: Double
+    ) {
+        if (currentUserId.isBlank()) {
+            _statusMessage.value = "Sign in to make transfers."
+            return
+        }
+        viewModelScope.launch {
+            fantasyRepo.executeTransfer(
+                team = team,
+                playerOutId = playerOutId,
+                playerOutName = playerOutName,
+                playerOutPrice = playerOutPrice,
+                playerInId = playerInId,
+                playerInName = playerInName,
+                playerInPrice = playerInPrice,
+                playerInPosition = playerInPosition,
+                playerInTeamId = playerInTeamId,
+                gameweekNumber = gameweekNumber,
+                wasFreeTransfer = wasFreeTransfer,
+                pointPenalty = pointPenalty,
+                newBudgetUsed = newBudgetUsed,
+                newBudgetRemaining = newBudgetRemaining
+            )
+                .onSuccess {
+                    val tag = if (wasFreeTransfer) "Free transfer" else "Transfer ($pointPenalty pts hit)"
+                    _statusMessage.value = "$tag completed: $playerOutName → $playerInName"
+                }
+                .onFailure { _statusMessage.value = it.message ?: "Transfer failed." }
+        }
+    }
+
+    fun cancelFantasyTransfer(transferId: String) {
+        viewModelScope.launch {
+            fantasyRepo.cancelPendingTransfer(transferId)
+                .onSuccess { _statusMessage.value = "Pending transfer cancelled." }
+                .onFailure { _statusMessage.value = it.message }
+        }
+    }
+
+    fun createPrivateFantasyLeague(
+        name: String,
+        description: String,
+        competitionId: String,
+        competitionName: String,
+        requiresApproval: Boolean
+    ) {
+        if (currentUserId.isBlank()) {
+            _statusMessage.value = "Sign in to create a private league."
+            return
+        }
+        val myTeam = allFantasyTeams.value.firstOrNull { it.userId == currentUserId && (competitionId.isBlank() || it.competitionId == competitionId) }
+            ?: allFantasyTeams.value.firstOrNull { it.userId == currentUserId }
+        viewModelScope.launch {
+            fantasyRepo.createPrivateLeague(
+                name = name,
+                description = description,
+                competitionId = competitionId,
+                competitionName = competitionName,
+                ownerId = currentUserId,
+                ownerName = myPublicProfile.value?.displayName?.ifBlank { currentUserName } ?: currentUserName,
+                teamId = myTeam?.id.orEmpty(),
+                teamName = myTeam?.teamName.orEmpty(),
+                requiresApproval = requiresApproval
+            )
+                .onSuccess { (_, code) ->
+                    _lastIssuedLeagueCode.value = code
+                    _statusMessage.value = "Private league created! Share your invite code now."
+                }
+                .onFailure { _statusMessage.value = it.message }
+        }
+    }
+
+    fun rotatePrivateLeagueCode(leagueId: String, revokeOnly: Boolean = false) {
+        viewModelScope.launch {
+            fantasyRepo.rotateLeagueInviteCode(leagueId, revokeOnly)
+                .onSuccess { newCode ->
+                    if (revokeOnly) {
+                        _statusMessage.value = "Invite code revoked."
+                    } else {
+                        _lastIssuedLeagueCode.value = newCode
+                        _statusMessage.value = "New invite code generated!"
+                    }
+                }
+                .onFailure { _statusMessage.value = it.message }
+        }
+    }
+
+    fun joinPrivateFantasyLeague(rawCode: String, competitionId: String = "") {
+        if (currentUserId.isBlank()) {
+            _statusMessage.value = "Sign in to join a private league."
+            return
+        }
+        val myTeam = allFantasyTeams.value.firstOrNull { it.userId == currentUserId && (competitionId.isBlank() || it.competitionId == competitionId) }
+            ?: allFantasyTeams.value.firstOrNull { it.userId == currentUserId }
+        viewModelScope.launch {
+            fantasyRepo.joinPrivateLeagueByCode(
+                rawCode = rawCode,
+                userId = currentUserId,
+                displayName = myPublicProfile.value?.displayName?.ifBlank { currentUserName } ?: currentUserName,
+                teamId = myTeam?.id.orEmpty(),
+                teamName = myTeam?.teamName.orEmpty()
+            )
+                .onSuccess { msg -> _statusMessage.value = msg }
+                .onFailure { _statusMessage.value = it.message ?: "Invalid invite code." }
+        }
+    }
+
+    fun updatePrivateLeagueMember(leagueId: String, targetUserId: String, newStatus: String) {
+        viewModelScope.launch {
+            fantasyRepo.updateLeagueMemberStatus(leagueId, targetUserId, newStatus)
+                .onSuccess { _statusMessage.value = "Member updated ($newStatus)." }
                 .onFailure { _statusMessage.value = it.message }
         }
     }
 
     fun runFantasyGameweekScoring(compId: String, gwNum: Long, sampleLines: List<FantasyMatchLineScore>) {
         viewModelScope.launch {
-            fantasyRepo.scoreGameweek(compId, gwNum, sampleLines, fantasyScoringRules.value)
+            val comp = fantasyCompetitions.value.firstOrNull { it.id == compId }
+            fantasyRepo.scoreGameweek(
+                competitionId = compId,
+                gameweekNumber = gwNum,
+                lines = sampleLines,
+                rules = fantasyScoringRules.value,
+                autoSubsEnabled = comp?.autoSubsEnabled ?: true,
+                actorUid = currentUserId,
+                actorName = currentUserName
+            )
                 .onSuccess { count -> _statusMessage.value = "Scored $count Fantasy squads for GW $gwNum!" }
                 .onFailure { _statusMessage.value = it.message }
         }

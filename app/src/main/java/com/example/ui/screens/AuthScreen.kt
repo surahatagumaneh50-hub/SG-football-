@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -91,6 +93,7 @@ import com.example.data.remote.attemptAutoSignIn
 import com.example.data.remote.evaluatePasswordStrength
 import com.example.data.remote.isEmailVerificationRequired
 import com.example.data.remote.isValidEmailAddress
+import com.example.data.remote.normalizeAuthEmail
 import com.example.data.remote.onGoogleSignInClicked
 import com.example.data.remote.registerWithEmailAccount
 import com.example.data.remote.reloadAuthenticatedUser
@@ -165,6 +168,7 @@ fun AuthScreen(
     // Verification state
     var verifyEmailAddress by remember(pendingVerificationEmail) { mutableStateOf(pendingVerificationEmail) }
     var resendCooldown by remember { mutableIntStateOf(0) }
+    var showCredentialHelp by remember { mutableStateOf(false) }
 
     val anyBusy = googleLoading || actionLoading
 
@@ -199,6 +203,7 @@ fun AuthScreen(
     fun switchMode(target: AuthViewMode) {
         errorMessage = null
         successMessage = null
+        showCredentialHelp = false
         mode = target
     }
 
@@ -236,7 +241,8 @@ fun AuthScreen(
         focusManager.clearFocus()
         errorMessage = null
         successMessage = null
-        val emailTrim = loginEmail.trim()
+        showCredentialHelp = false
+        val emailTrim = normalizeAuthEmail(loginEmail)
         if (!isValidEmailAddress(emailTrim)) {
             errorMessage = "Please enter a valid email address."
             return
@@ -247,11 +253,11 @@ fun AuthScreen(
         }
         actionLoading = true
         scope.launch {
-            onSaveRememberMe(rememberMe, emailTrim)
             val res = signInWithEmailAccount(emailTrim, loginPassword)
             actionLoading = false
             val user = res.getOrNull()
             if (user != null) {
+                onSaveRememberMe(rememberMe, emailTrim)
                 loginPassword = ""
                 if (isEmailVerificationRequired(user)) {
                     verifyEmailAddress = user.email ?: emailTrim
@@ -261,7 +267,10 @@ fun AuthScreen(
                     onAuthSuccess()
                 }
             } else {
-                errorMessage = res.exceptionOrNull()?.message ?: "Sign in failed."
+                val msg = res.exceptionOrNull()?.message ?: "Sign in failed."
+                errorMessage = msg
+                showCredentialHelp = msg.contains("Incorrect email or password", ignoreCase = true) ||
+                    msg.contains("No account found", ignoreCase = true)
             }
         }
     }
@@ -271,7 +280,7 @@ fun AuthScreen(
         errorMessage = null
         successMessage = null
         val nameTrim = regFullName.trim()
-        val emailTrim = regEmail.trim()
+        val emailTrim = normalizeAuthEmail(regEmail)
         when {
             nameTrim.length < 2 -> errorMessage = "Please enter your full name."
             !isValidEmailAddress(emailTrim) -> errorMessage = "Please enter a valid email address."
@@ -308,7 +317,7 @@ fun AuthScreen(
         focusManager.clearFocus()
         errorMessage = null
         successMessage = null
-        val emailTrim = resetEmail.trim()
+        val emailTrim = normalizeAuthEmail(resetEmail)
         if (!isValidEmailAddress(emailTrim)) {
             errorMessage = "Please enter your registered email address."
             return
@@ -373,6 +382,35 @@ fun AuthScreen(
                                     )
 
                                     if (errorMessage != null) AuthStatusBanner(errorMessage!!, isError = true)
+                                    if (showCredentialHelp) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    resetEmail = normalizeAuthEmail(loginEmail)
+                                                    switchMode(AuthViewMode.FORGOT_PASSWORD)
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("auth_help_reset_button")
+                                            ) {
+                                                Text("Reset Password", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (loginEmail.isNotBlank()) regEmail = normalizeAuthEmail(loginEmail)
+                                                    switchMode(AuthViewMode.REGISTER)
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("auth_help_register_button")
+                                            ) {
+                                                Text("Create Account", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    }
                                     if (successMessage != null) AuthStatusBanner(successMessage!!, isError = false)
 
                                     Spacer(Modifier.height(2.dp))
@@ -439,7 +477,7 @@ fun AuthScreen(
                                         }
                                         TextButton(
                                             onClick = {
-                                                resetEmail = loginEmail.trim()
+                                                resetEmail = normalizeAuthEmail(loginEmail)
                                                 switchMode(AuthViewMode.FORGOT_PASSWORD)
                                             },
                                             modifier = Modifier.testTag("forgot_password_button")
@@ -478,7 +516,12 @@ fun AuthScreen(
                                             .fillMaxWidth()
                                             .minimumInteractiveComponentSize()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .clickable { switchMode(AuthViewMode.REGISTER) }
+                                            .clickable {
+                                                if (regEmail.isBlank() && loginEmail.isNotBlank()) {
+                                                    regEmail = normalizeAuthEmail(loginEmail)
+                                                }
+                                                switchMode(AuthViewMode.REGISTER)
+                                            }
                                             .padding(vertical = 6.dp)
                                             .testTag("go_to_register_button"),
                                         horizontalArrangement = Arrangement.Center,
